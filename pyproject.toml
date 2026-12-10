@@ -8,6 +8,10 @@ license = "MIT"
 requires-python = ">=3.11"
 dependencies = ["numpy>=1.26"]
 
+[project.optional-dependencies]
+# Beat This hears beats for the grid. It brings torch, so it is left out unless asked for.
+grid = ["beat-this>=1.1.0"]
+
 [build-system]
 requires = ["uv_build>=0.9,<0.14"]
 build-backend = "uv_build"

@@ -1,3 +1,5 @@
+import json
+
 import numpy as np
 import pytest
 
@@ -95,3 +97,18 @@ def test_beat_times_and_bar_lines_start_at_zero():
     # Beat 0 is at 1.25, so the pickup's last two beats fall inside the recording.
     assert grid.beat_times(4.0) == pytest.approx([0.25, 0.75, 1.25, 1.75, 2.25, 2.75, 3.25, 3.75])
     assert grid.bar_lines(4.0) == pytest.approx([1.25, 3.25])
+
+
+def test_a_grid_reads_back_from_its_dict():
+    for grid in (Grid(123.4, 0.37),
+                 Grid(120, 1.0, 3, [{"time": 11.0, "bpm": 90, "bar": True}]),
+                 Grid(120, 0, 4, markers=[[0.5, 0], [2.5, 4], [4.4, 8]]),
+                 Grid.from_beat_markers([(0.5, 8), (4.5, 8), (8.3, None)], 126)):
+        fields = json.loads(json.dumps(grid.to_dict()))
+        again = Grid.from_dict(fields)
+        assert (again.bpm, again.beat_zero, again.beats_per_bar, again.changes) == \
+            (grid.bpm, grid.beat_zero, grid.beats_per_bar, grid.changes)
+        assert again.varies == grid.varies
+        beats = np.linspace(-6, 40, 93)
+        assert again.time_at(beats) == pytest.approx(grid.time_at(beats))
+    assert Grid(120, 0).to_dict()["markers"] is None

@@ -5,7 +5,7 @@ beats and bars may be fractional. A grid is held as pieces, each running at one 
 from its time and beat until the next, which is also how Serato and Mixxx store one.
 
 The grid is Red Wine Supernova's, with bejeweled's beat times, bar lines and beat
-markers added. Fitting a grid to tracked beats comes later, in its own module.
+markers added. Fitting one to tracked beats is in gridfit.py.
 """
 from __future__ import annotations
 
@@ -119,6 +119,23 @@ class Grid:
         grid.times, grid.beats, grid.tempos = times, beats, tempos
         grid.varies = True
         return grid
+
+    def to_dict(self) -> dict:
+        """The grid as pcmusic's analysis JSON holds it. markers is None unless it varies."""
+        markers = None
+        if self.varies:
+            markers = [[float(time), int(beat)] for time, beat in zip(self.times, self.beats)]
+            # A grid from beat markers runs its last piece at its own tempo, where markers
+            # hold the one before, so one more marker a beat on keeps that tempo
+            if len(self.tempos) == 1 or self.tempos[-1] != self.tempos[-2]:
+                markers.append([float(self.times[-1] + 60 / self.tempos[-1]), int(self.beats[-1]) + 1])
+        return {"bpm": self.bpm, "beat_zero": self.beat_zero, "beats_per_bar": self.beats_per_bar,
+                "tempo_changes": [dict(change) for change in self.changes], "markers": markers}
+
+    @classmethod
+    def from_dict(cls, fields: dict) -> "Grid":
+        return cls(fields["bpm"], fields["beat_zero"], fields.get("beats_per_bar", 4),
+                   fields.get("tempo_changes") or (), fields.get("markers"))
 
     def beat_markers(self) -> list[tuple[float, int | None]]:
         """Each piece's start and how many beats it runs, the last with None.
