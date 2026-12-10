@@ -66,6 +66,8 @@ A C library will hold what C and Swift programs need from a file: the stem manif
 
 Lyrics go through one model. Each source format, Apple's TTML first, converts into it, and each storage format converts to and from it. The model's JSON tag is the complete copy; LRC, `SYLT` and the other storage formats hold less, so they are written from it and never replace it.
 
+Beats count from 0 and bars from 1. Beat 0 is the first downbeat and starts bar 1, the pickup before it is bar 0, and both may be fractional. This is how musicians and the models driving these tools speak, so a bar named in a prompt is the bar in the data. Lengths and shifts in bars are unaffected. A sibling that counts from 0 converts at its own edge.
+
 Beat This is an optional extra, since it brings torch. Keep the model apart from the grid fitting: fitting takes beats, downbeats and a duration and returns a grid, using numpy and nothing else. Its test fixtures are JSON, beats in and the expected grid out, so a port to another language can be checked against the same files.
 
 Code taken from a sibling keeps its behaviour, so the sibling can switch to pcmusic without its output changing. Where two siblings disagree on a format, ask before picking one. A library depends on nothing from a sibling at runtime; the dependency runs the other way.
