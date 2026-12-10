@@ -58,6 +58,16 @@ Supercut is the first project to use pcmusic, so its needs come first when a lib
 | Red Wine Supernova | Agentic light shows designed from music tracks |
 | QEngine | inMusic Engine OS emulator, further from the rest, but code may come from it |
 
+pcmusic is Python, managed with uv. Tests run with `uv run pytest`. Analysis, DSP and fetching lyrics stay in Python, since every project that needs them is Python already.
+
+Projects in other languages reach pcmusic through files, not bindings. Analysis results and lyrics are written as JSON with a versioned schema documented in `docs/`, and a Swift or C program reads that file or runs pcmusic to get it. A change to a schema bumps its version.
+
+A C library will hold what C and Swift programs need from a file: the stem manifest, pcmusic's JSON tags and the lyrics storage formats. It is not written yet and is expected to come out of Blank Space's core. Keep it to file metadata.
+
+Lyrics go through one model. Each source format, Apple's TTML first, converts into it, and each storage format converts to and from it. The model's JSON tag is the complete copy; LRC, `SYLT` and the other storage formats hold less, so they are written from it and never replace it.
+
+Beat This is an optional extra, since it brings torch. Keep the model apart from the grid fitting: fitting takes beats, downbeats and a duration and returns a grid, using numpy and nothing else. Its test fixtures are JSON, beats in and the expected grid out, so a port to another language can be checked against the same files.
+
 Code taken from a sibling keeps its behaviour, so the sibling can switch to pcmusic without its output changing. Where two siblings disagree on a format, ask before picking one. A library depends on nothing from a sibling at runtime; the dependency runs the other way.
 
 Code comments are the place for the reasoning the docs leave out. Explain why something is done a particular way, especially where the obvious approach fails, and cite the file, track or player that proves it.
