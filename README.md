@@ -8,7 +8,7 @@ From a sibling project managed with uv:
 uv add --editable ../pcmusic_libs
 ```
 
-pcmusic needs Python 3.11 or newer, numpy and SciPy. Reading and writing audio needs FFmpeg on your PATH, or set `PCMUSIC_FFMPEG` to its path. Stretching needs rubberband, from Homebrew, or set `PCMUSIC_RUBBERBAND`. Tracking beats needs Beat This, which brings torch, so add the `grid` extra for it: `uv add --editable ../pcmusic_libs --extra grid`. Tests run with `uv run pytest`, and the audio tests skip without FFmpeg or rubberband.
+pcmusic needs Python 3.11 or newer, numpy and SciPy. Reading and writing audio needs FFmpeg on your PATH, or set `PCMUSIC_FFMPEG` to its path. Stretching needs rubberband, from Homebrew, or set `PCMUSIC_RUBBERBAND`. Rendering MIDI needs `swiftc` on macOS or FluidSynth. Tracking beats needs Beat This, which brings torch, so add the `grid` extra for it: `uv add --editable ../pcmusic_libs --extra grid`. Tests run with `uv run pytest`, and the audio tests skip without FFmpeg or rubberband.
 
 ## Modules
 | Module | What |
@@ -33,6 +33,9 @@ pcmusic needs Python 3.11 or newer, numpy and SciPy. Reading and writing audio n
 | `pcmusic.mp4tags` | The MP4 tags FFmpeg drops, BPM and key, and freeform tags such as Serato's. See [docs/mp4tags.md](docs/mp4tags.md) |
 | `pcmusic.serato` | Serato's beat grid and hotcue tags, which Mixxx imports. See [docs/serato.md](docs/serato.md) |
 | `pcmusic.mixxx` | Mixxx's library: playlists and grids read, grids and section cues written. See [docs/mixxx.md](docs/mixxx.md) |
+| `pcmusic.midi` | Notes and standard MIDI files, with tempo maps from a beat grid. See [docs/midi.md](docs/midi.md) |
+| `pcmusic.transcribe` | Notes read from audio a grid step at a time, a lead or a bass line or chords. See [docs/transcribe.md](docs/transcribe.md) |
+| `pcmusic.render` | MIDI to audio through Apple's DLS synth or FluidSynth. See [docs/render.md](docs/render.md) |
 | `pcmusic.key` | Keys as Ab, Abm or Camelot 8A, how two keys relate, and the shift that matches one to another |
 | `pcmusic.tempo` | How far a song is stretched to another tempo, allowing half and double time |
 | `pcmusic.units` | Samples, seconds, analysis frames and decibels |
