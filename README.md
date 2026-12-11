@@ -17,6 +17,8 @@ pcmusic needs Python 3.11 or newer and numpy. Reading and writing audio needs FF
 | `pcmusic.gridfit` | Fitting a grid to tracked beats, with tempo changes and drift, in numpy alone |
 | `pcmusic.tracking` | Beat This, and a file's grid from its mix or its stems without the vocal. Needs the `grid` extra |
 | `pcmusic.analysis` | The analysis JSON other languages read. See [docs/analysis.md](docs/analysis.md) |
+| `pcmusic.lyrics` | Timed lyrics in one model, from Apple's TTML and to each format they are stored in. See [docs/lyrics.md](docs/lyrics.md) |
+| `pcmusic.sections` | Section cues from the parts lyrics label, moved to bar lines. See [docs/sections.md](docs/sections.md) |
 | `pcmusic.key` | Keys as Ab, Abm or Camelot 8A, how two keys relate, and the shift that matches one to another |
 | `pcmusic.tempo` | How far a song is stretched to another tempo, allowing half and double time |
 | `pcmusic.units` | Samples, seconds, analysis frames and decibels |
