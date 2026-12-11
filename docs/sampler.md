@@ -1,0 +1,14 @@
+# Sampler
+`pcmusic.sampler` cuts one-shots from a song's stems and plays hits or notes with them along a grid, so a stomp or a stab from one song can be played to another's beat. It needs numpy, and rubberband to play a pitched shot at another pitch.
+
+| Function | What |
+| --- | --- |
+| `cut(audio, rate, at, length, pitch)` | A `Shot`, `length` seconds from `at`, with a 1 ms fade in and 28 ms out |
+| `harvest(audio, rate, grid, hits, lane, others)` | An `Instrument` cut from a stem at its hits |
+| `play(instruments, events, grid, rate, start, end)` | Hits or notes played to an array, its first frame at song beat `start` |
+
+`harvest` takes hits from `pcmusic.drums`. Each cut runs to the next hit of any lane, half a second at most, and keeps only the hits nothing else starts on. It sorts those by level into `layers` and keeps the longest `robins` of each. Cut from the unfiltered stem or a multitrack's file, not a band lane, which has lost the rest of the sound.
+
+An `Instrument` picks a shot by velocity: 127 plays at its loudest shot's level, 40 plays 30 dB under it, and shots of one level take turns. Give `pitch` to a pitched shot such as an 808. A note then plays from the nearest pitch, shifted up to 2 semitones, and a note further away raises `ValueError`. Unpitched shots play any note as it is.
+
+`play` takes one `Instrument` or a dict keyed by lane, and `drums.Hit`s or `midi.Note`s. A hit chokes the last one in its lane, as a drum machine does, unless you pass `choke=False`. A note is cut off at its end. A shot keeps its own decay, so a long kick played in a fast roll stays loud into the next hit where the song's own kick died away. For rolls, harvest with a smaller `longest`, or cut a shorter shot.

@@ -36,6 +36,8 @@ pcmusic needs Python 3.11 or newer, numpy and SciPy. Reading and writing audio n
 | `pcmusic.midi` | Notes and standard MIDI files, with tempo maps from a beat grid. See [docs/midi.md](docs/midi.md) |
 | `pcmusic.transcribe` | Notes read from audio a grid step at a time, a lead or a bass line or chords. See [docs/transcribe.md](docs/transcribe.md) |
 | `pcmusic.render` | MIDI to audio through Apple's DLS synth or FluidSynth. See [docs/render.md](docs/render.md) |
+| `pcmusic.drums` | Drum hits by lane, kick and snare split by band, with grooves and MIDI drum parts. See [docs/drums.md](docs/drums.md) |
+| `pcmusic.sampler` | One-shots cut from a song's stems, and hits or notes played with them on a grid. See [docs/sampler.md](docs/sampler.md) |
 | `pcmusic.key` | Keys as Ab, Abm or Camelot 8A, how two keys relate, and the shift that matches one to another |
 | `pcmusic.tempo` | How far a song is stretched to another tempo, allowing half and double time |
 | `pcmusic.units` | Samples, seconds, analysis frames and decibels |
