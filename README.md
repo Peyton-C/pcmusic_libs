@@ -30,6 +30,9 @@ pcmusic needs Python 3.11 or newer, numpy and SciPy. Reading and writing audio n
 | `pcmusic.sections` | Section cues from the parts lyrics label, moved to bar lines. See [docs/sections.md](docs/sections.md) |
 | `pcmusic.catalog` | A stem collection's files grouped into songs, each song's copies ranked cleanest first. See [docs/catalog.md](docs/catalog.md) |
 | `pcmusic.pairs` | Pairs of songs whose keys and tempos fit, ranked, for mashups. See [docs/pairs.md](docs/pairs.md) |
+| `pcmusic.mp4tags` | The MP4 tags FFmpeg drops, BPM and key, and freeform tags such as Serato's. See [docs/mp4tags.md](docs/mp4tags.md) |
+| `pcmusic.serato` | Serato's beat grid and hotcue tags, which Mixxx imports. See [docs/serato.md](docs/serato.md) |
+| `pcmusic.mixxx` | Mixxx's library: playlists and grids read, grids and section cues written. See [docs/mixxx.md](docs/mixxx.md) |
 | `pcmusic.key` | Keys as Ab, Abm or Camelot 8A, how two keys relate, and the shift that matches one to another |
 | `pcmusic.tempo` | How far a song is stretched to another tempo, allowing half and double time |
 | `pcmusic.units` | Samples, seconds, analysis frames and decibels |
