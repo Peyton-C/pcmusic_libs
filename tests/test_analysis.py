@@ -32,11 +32,34 @@ def test_a_document_reads_back_to_its_grid(tmp_path):
     assert grid.time_at(np.arange(0, 300, 7)) == pytest.approx(found.grid.time_at(np.arange(0, 300, 7)))
 
 
-def test_other_documents_are_refused():
+def test_other_documents_are_refused_and_version_1_still_reads():
     with pytest.raises(ValueError):
         analysis.check({"version": 1})
     with pytest.raises(ValueError):
         analysis.check({"schema": "pcmusic.analysis", "version": analysis.VERSION + 1})
+    assert analysis.check({"schema": "pcmusic.analysis", "version": 1})
+
+
+@needs_ffmpeg
+def test_a_stem_file_is_analyzed_whole(tmp_path, monkeypatch):
+    # The conftest stem file holds tones: mix 220, drums 440, bass 660, other 880 and
+    # vocals 1100 Hz, so the stems without drums are E, A and C#, an A major chord
+    path = make_stem_file(tmp_path)
+    fake_tracker(monkeypatch, [played(120, 40, start=0.05), played(120, 40, start=0.05)])
+    doc = analysis.analyze(path)
+    assert doc["version"] == 2 and doc["grid"]["bpm"] == pytest.approx(120)
+    # The mix is a sine at 0.5 and 0.4: -7.6 LUFS before K-weighting takes a little off 220 Hz
+    assert doc["loudness"]["integrated"] == pytest.approx(-7.8, abs=0.1)
+    assert doc["vocals"] == [[0.0, 1.0]]
+    key = doc["key"]
+    assert set(key) == {"key", "camelot", "score", "runner_up", "margin", "tuning", "profile",
+                        "vocal_pitch_classes"}
+    assert (key["key"], key["camelot"]) == ("A", "11B")
+    assert set(np.argsort(key["profile"])[-3:]) == {1, 4, 9}
+    assert sum(key["profile"]) == pytest.approx(1, abs=0.001)
+    # 1100 Hz is a C#, a seventh of a semitone flat
+    assert np.argmax(key["vocal_pitch_classes"]) == 1
+    json.dumps(doc)
 
 
 def fake_tracker(monkeypatch, results):

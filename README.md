@@ -8,7 +8,7 @@ From a sibling project managed with uv:
 uv add --editable ../pcmusic_libs
 ```
 
-pcmusic needs Python 3.11 or newer and numpy. Reading and writing audio needs FFmpeg on your PATH, or set `PCMUSIC_FFMPEG` to its path. Tracking beats needs Beat This, which brings torch, so add the `grid` extra for it: `uv add --editable ../pcmusic_libs --extra grid`. Tests run with `uv run pytest`, and the audio tests skip without FFmpeg.
+pcmusic needs Python 3.11 or newer, numpy and SciPy. Reading and writing audio needs FFmpeg on your PATH, or set `PCMUSIC_FFMPEG` to its path. Tracking beats needs Beat This, which brings torch, so add the `grid` extra for it: `uv add --editable ../pcmusic_libs --extra grid`. Tests run with `uv run pytest`, and the audio tests skip without FFmpeg.
 
 ## Modules
 | Module | What |
@@ -16,7 +16,10 @@ pcmusic needs Python 3.11 or newer and numpy. Reading and writing audio needs FF
 | `pcmusic.grid` | Beat grids: seconds to beats and bars and back, across tempo changes. Bars count from 1, and beat 0 is the first downbeat. See [docs/grid.md](docs/grid.md) |
 | `pcmusic.gridfit` | Fitting a grid to tracked beats, with tempo changes and drift, in numpy alone |
 | `pcmusic.tracking` | Beat This, and a file's grid from its mix or its stems without the vocal. Needs the `grid` extra |
-| `pcmusic.analysis` | The analysis JSON other languages read. See [docs/analysis.md](docs/analysis.md) |
+| `pcmusic.analysis` | The analysis JSON other languages read, and `analyze`, which makes one from a file. See [docs/analysis.md](docs/analysis.md) |
+| `pcmusic.harmony` | A song's key from its audio, and how much of a part sits in a key at each shift. See [docs/harmony.md](docs/harmony.md) |
+| `pcmusic.loudness` | EBU R128 loudness, loudness range and true peak. See [docs/loudness.md](docs/loudness.md) |
+| `pcmusic.levels` | The energy map, one row per bar and one column per stem, and where a vocal stem is singing. See [docs/levels.md](docs/levels.md) |
 | `pcmusic.lyrics` | Timed lyrics in one model, from Apple's TTML and to each format they are stored in. See [docs/lyrics.md](docs/lyrics.md) |
 | `pcmusic.sections` | Section cues from the parts lyrics label, moved to bar lines. See [docs/sections.md](docs/sections.md) |
 | `pcmusic.key` | Keys as Ab, Abm or Camelot 8A, how two keys relate, and the shift that matches one to another |
