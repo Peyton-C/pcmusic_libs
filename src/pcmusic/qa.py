@@ -107,6 +107,24 @@ def grid_lock(audio: np.ndarray, rate: int, grid: Grid, duration: float, *, sear
             "local_bpm": local}
 
 
+def grid_jumps(lock: dict, *, around: int = 4, threshold: float = 20.0) -> list[dict]:
+    """Bars of a `grid_lock` report whose hit departs from the bars around it by more than
+    `threshold` ms. Each section keeps its own steady offset, set by where its kick's attack
+    starts, so a jump away from the neighbours is the sign of a late splice or a dropped hit
+    and an offset on its own is not. Each is {bar, offset_ms, around_ms}, the last being the
+    median of up to `around` found bars either side."""
+    found = [(b["bar"], b["offset_ms"]) for b in lock["bars"] if b["offset_ms"] is not None]
+    out = []
+    for i, (bar, offset) in enumerate(found):
+        near = [o for _, o in found[max(0, i - around):i] + found[i + 1:i + 1 + around]]
+        if len(near) < 2:
+            continue
+        median = float(np.median(near))
+        if abs(offset - median) > threshold:
+            out.append({"bar": bar, "offset_ms": offset, "around_ms": round(median, 1)})
+    return out
+
+
 def _attack(audio: np.ndarray, rate: int, at: float, length: float = 0.05) -> float:
     start = max(0, int(at * rate))
     part = np.asarray(audio[start:start + int(length * rate)], dtype=np.float64)

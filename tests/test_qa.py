@@ -38,6 +38,14 @@ def test_grid_lock_does_not_drift():
     assert max(found) - min(found) < 2
 
 
+def test_grid_jumps_find_the_bar_that_leaves_its_neighbours():
+    # A steady 52 ms everywhere is a section's own offset, not a flaw
+    steady = {"bars": [{"bar": b, "offset_ms": 52.0} for b in range(1, 13)]}
+    assert qa.grid_jumps(steady) == []
+    lock = {"bars": [{"bar": b, "offset_ms": -93.0 if b == 6 else (None if b == 9 else 52.0)} for b in range(1, 13)]}
+    assert qa.grid_jumps(lock) == [{"bar": 6, "offset_ms": -93.0, "around_ms": 52.0}]
+
+
 def test_onset_needs_a_hit():
     env = np.full(1000, 0.01)
     assert qa.onset_near(env, 0.001, 0.5) is None
