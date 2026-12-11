@@ -8,7 +8,7 @@ From a sibling project managed with uv:
 uv add --editable ../pcmusic_libs
 ```
 
-pcmusic needs Python 3.11 or newer, numpy and SciPy. Reading and writing audio needs FFmpeg on your PATH, or set `PCMUSIC_FFMPEG` to its path. Tracking beats needs Beat This, which brings torch, so add the `grid` extra for it: `uv add --editable ../pcmusic_libs --extra grid`. Tests run with `uv run pytest`, and the audio tests skip without FFmpeg.
+pcmusic needs Python 3.11 or newer, numpy and SciPy. Reading and writing audio needs FFmpeg on your PATH, or set `PCMUSIC_FFMPEG` to its path. Stretching needs rubberband, from Homebrew, or set `PCMUSIC_RUBBERBAND`. Tracking beats needs Beat This, which brings torch, so add the `grid` extra for it: `uv add --editable ../pcmusic_libs --extra grid`. Tests run with `uv run pytest`, and the audio tests skip without FFmpeg or rubberband.
 
 ## Modules
 | Module | What |
@@ -21,6 +21,11 @@ pcmusic needs Python 3.11 or newer, numpy and SciPy. Reading and writing audio n
 | `pcmusic.loudness` | EBU R128 loudness, loudness range and true peak. See [docs/loudness.md](docs/loudness.md) |
 | `pcmusic.levels` | The energy map, one row per bar and one column per stem, and where a vocal stem is singing. See [docs/levels.md](docs/levels.md) |
 | `pcmusic.align` | Lining up two versions of a recording, a part against its mix, or a downbeat on a sample. See [docs/align.md](docs/align.md) |
+| `pcmusic.dsp` | Filters, EQ, fades, gain curves, compression, clipping, mid/side and reverb. See [docs/dsp.md](docs/dsp.md) |
+| `pcmusic.stretch` | Time-stretching and pitch-shifting through rubberband, with a cache. See [docs/stretch.md](docs/stretch.md) |
+| `pcmusic.mixchain` | The mashup mix chain: buses in, four stems out that sum to the mix. See [docs/mixchain.md](docs/mixchain.md) |
+| `pcmusic.master` | The master chain to a loudness target, and stems locked to the master. See [docs/master.md](docs/master.md) |
+| `pcmusic.qa` | Checks on a render: loudness, grid lock, weak joins, dead air, empty beds and listening chunks. See [docs/qa.md](docs/qa.md) |
 | `pcmusic.lyrics` | Timed lyrics in one model, from Apple's TTML and to each format they are stored in. See [docs/lyrics.md](docs/lyrics.md) |
 | `pcmusic.sections` | Section cues from the parts lyrics label, moved to bar lines. See [docs/sections.md](docs/sections.md) |
 | `pcmusic.key` | Keys as Ab, Abm or Camelot 8A, how two keys relate, and the shift that matches one to another |
