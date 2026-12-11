@@ -20,6 +20,7 @@ pcmusic needs Python 3.11 or newer, numpy and SciPy. Reading and writing audio n
 | `pcmusic.harmony` | A song's key from its audio, and how much of a part sits in a key at each shift. See [docs/harmony.md](docs/harmony.md) |
 | `pcmusic.loudness` | EBU R128 loudness, loudness range and true peak. See [docs/loudness.md](docs/loudness.md) |
 | `pcmusic.levels` | The energy map, one row per bar and one column per stem, and where a vocal stem is singing. See [docs/levels.md](docs/levels.md) |
+| `pcmusic.align` | Lining up two versions of a recording, a part against its mix, or a downbeat on a sample. See [docs/align.md](docs/align.md) |
 | `pcmusic.lyrics` | Timed lyrics in one model, from Apple's TTML and to each format they are stored in. See [docs/lyrics.md](docs/lyrics.md) |
 | `pcmusic.sections` | Section cues from the parts lyrics label, moved to bar lines. See [docs/sections.md](docs/sections.md) |
 | `pcmusic.key` | Keys as Ab, Abm or Camelot 8A, how two keys relate, and the shift that matches one to another |
