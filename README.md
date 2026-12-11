@@ -23,6 +23,7 @@ pcmusic needs Python 3.11 or newer, numpy and SciPy. Reading and writing audio n
 | `pcmusic.align` | Lining up two versions of a recording, a part against its mix, or a downbeat on a sample. See [docs/align.md](docs/align.md) |
 | `pcmusic.dsp` | Filters, EQ, fades, gain curves, compression, clipping, mid/side and reverb. See [docs/dsp.md](docs/dsp.md) |
 | `pcmusic.stretch` | Time-stretching and pitch-shifting through rubberband, with a cache. See [docs/stretch.md](docs/stretch.md) |
+| `pcmusic.arrange` | Bars of songs' stems placed on a mashup's grid, with gain windows, rendered as buses. See [docs/arrange.md](docs/arrange.md) |
 | `pcmusic.mixchain` | The mashup mix chain: buses in, four stems out that sum to the mix. See [docs/mixchain.md](docs/mixchain.md) |
 | `pcmusic.master` | The master chain to a loudness target, and stems locked to the master. See [docs/master.md](docs/master.md) |
 | `pcmusic.qa` | Checks on a render: loudness, grid lock, weak joins, dead air, empty beds and listening chunks. See [docs/qa.md](docs/qa.md) |
