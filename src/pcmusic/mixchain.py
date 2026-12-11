@@ -35,7 +35,12 @@ class Settings:
     vocal_ratio: float = 2.75
     vocal_attack: float = 11.0
     vocal_release: float = 125.0
-    # Sends, in dB: a short room under the vocals, and halls for throws
+    # The builds' vocal compressors read RMS: build_v5's simple_comp and build_v3's
+    # acompressor. Their makeup ran 0.9 to 1.5 dB; none here, so a preset sets its own.
+    vocal_detection: str = "rms"
+    vocal_makeup: float = 0.0
+    # Sends, in dB: a short room under the vocals, and halls for throws. Drum Throws is
+    # for hits that ring out, such as stomps in a bridge, so their hall stays in Drums.
     room_db: float = -17.0
     hall_db: float = 0.0
     # The pocket on Other: the mid ducks in this band, keyed to the vocal
@@ -73,7 +78,7 @@ def chain(buses: dict, rate: int, settings: Settings | None = None, *, curve: np
     """The four export stems from stereo buses.
 
     Buses are named Drums, Bass, Other and Vocals, with Backing for backing vocals, and
-    Vocal Throws and Other Throws for what goes to the halls. Any may be left out. `curve`
+    Vocal Throws, Other Throws and Drum Throws for what goes to the halls. Any may be left out. `curve`
     is the section volume curve, a gain per sample on every stem, and `vocal_curve` the
     vocal's own section gain on top.
     """
@@ -102,7 +107,8 @@ def chain(buses: dict, rate: int, settings: Settings | None = None, *, curve: np
     vocals = dsp.bell(vocals, rate, s.harshness[0], s.harshness[1], s.harshness[2])
     sibilance = dsp.bandpass(vocals, rate, *s.de_ess)
     vocals = vocals - sibilance + dsp.compress(sibilance, rate, s.de_ess_threshold, s.de_ess_ratio, 2.0, 60.0)
-    vocals = dsp.compress(vocals, rate, s.vocal_threshold, s.vocal_ratio, s.vocal_attack, s.vocal_release)
+    vocals = dsp.compress(vocals, rate, s.vocal_threshold, s.vocal_ratio, s.vocal_attack, s.vocal_release,
+                          makeup_db=s.vocal_makeup, detection=s.vocal_detection)
 
     # The pocket: Other's mid makes room in the vocal's band while the vocal sings
     other = dsp.highpass(bus("Other"), rate, s.other_low_cut)
@@ -116,7 +122,8 @@ def chain(buses: dict, rate: int, settings: Settings | None = None, *, curve: np
     room = dsp.reverb(vocals, rate, dsp.ROOM, seed=s.seed) * 10 ** (s.room_db / 20)
     vocal_hall = dsp.reverb(bus("Vocal Throws"), rate, dsp.HALL, seed=s.seed + 1) * 10 ** (s.hall_db / 20)
     other_hall = dsp.reverb(bus("Other Throws"), rate, dsp.HALL, seed=s.seed + 2) * 10 ** (s.hall_db / 20)
-    stems = {"Drums": drums, "Bass": bass, "Other": other + other_hall, "Vocals": vocals + room + vocal_hall}
+    drum_hall = dsp.reverb(bus("Drum Throws"), rate, dsp.HALL, seed=s.seed + 3) * 10 ** (s.hall_db / 20)
+    stems = {"Drums": drums + drum_hall, "Bass": bass, "Other": other + other_hall, "Vocals": vocals + room + vocal_hall}
     if curve is not None:
         section = curve[:length, None].astype(np.float32)
         for name in ("Drums", "Bass", "Other"):

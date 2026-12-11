@@ -86,6 +86,21 @@ def test_compressor_reduces_over_threshold_only():
     assert db(rms(out[RATE // 2:]) / rms(loud[RATE // 2:])) == pytest.approx(-12.8, abs=0.3)
 
 
+def test_compressor_on_rms():
+    loud = sine(1_000, 1.0, 0.9)
+    out = dsp.compress(loud, RATE, -18, 4, knee_db=0, detection="rms")
+    # RMS is 3 dB under the peak, -3.9 dB, so 14.1 over takes 10.6 dB off
+    assert db(rms(out[RATE // 2:]) / rms(loud[RATE // 2:])) == pytest.approx(-10.6, abs=0.3)
+    with pytest.raises(ValueError):
+        dsp.compress(loud, RATE, detection="lufs")
+
+
+def test_compressor_makeup():
+    quiet = sine(1_000, 1.0, 0.05)
+    out = dsp.compress(quiet, RATE, -18, 4, makeup_db=2.0, detection="rms")
+    assert db(rms(out) / rms(quiet)) == pytest.approx(2.0, abs=0.05)
+
+
 def test_compressor_keyed():
     music, key = sine(500, 1.0, 0.1), sine(3_000, 1.0, 0.9)
     out = dsp.compress(music, RATE, -18, 4, knee_db=0, key=key)

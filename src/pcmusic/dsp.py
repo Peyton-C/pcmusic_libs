@@ -136,6 +136,16 @@ def curve(length: int, keyframes, *, times=None) -> np.ndarray:
 FRAME = 0.001
 
 
+def _frame_power(audio, rate: int) -> tuple[np.ndarray, int]:
+    """Mean square per 1 ms frame, the channels averaged."""
+    audio, _ = _2d(audio)
+    size = max(1, round(FRAME * rate))
+    count = math.ceil(len(audio) / size)
+    padded = np.zeros((count * size, audio.shape[1]), dtype=np.float64)
+    padded[:len(audio)] = audio
+    return (padded ** 2).reshape(count, size, -1).mean(axis=(1, 2)), size
+
+
 def _frame_level(audio, rate: int) -> tuple[np.ndarray, int]:
     """Peak level per 1 ms frame, the loudest channel, linear."""
     audio, _ = _2d(audio)
@@ -172,18 +182,36 @@ def envelope(audio, rate: int, attack_ms: float = 25.0, release_ms: float = 185.
 
 
 def compress(audio, rate: int, threshold_db: float = -18.0, ratio: float = 3.0, attack_ms: float = 10.0,
-             release_ms: float = 120.0, knee_db: float = 6.0, makeup_db: float = 0.0, key=None) -> np.ndarray:
-    """A feed-forward compressor on peak level with a soft knee. Pass `key` to compress
-    one signal by another's level, as a de-esser or a duck does."""
-    level, size = _frame_level(audio if key is None else key, rate)
+             release_ms: float = 120.0, knee_db: float = 6.0, makeup_db: float = 0.0, key=None,
+             detection: str = "peak") -> np.ndarray:
+    """A feed-forward compressor with a soft knee. Pass `key` to compress one signal by
+    another's level, as a de-esser or a duck does.
+
+    `peak` reads each 1 ms frame's peak and smooths the gain reduction. `rms` smooths the
+    signal's power at the attack and release and takes the gain from that, as FFmpeg's
+    acompressor does. On a vocal, peak sits several dB over RMS, so at the same settings
+    `peak` takes about 3 dB more: 7.7 dB against acompressor's 4.6 on the vocal bus of
+    FNAF x Perfect Celebrity (mashup_work/build_v3.py) at -16 dB and 2.6:1, where `rms`
+    takes 3.8. The rest is acompressor's own timing: it divides attack and release by 4,
+    so its 12 ms attack acts as 3 ms.
+    """
+    source = audio if key is None else key
+    if detection == "rms":
+        power, size = _frame_power(source, rate)
+        level = np.sqrt(_smooth(power, attack_ms, release_ms))
+    elif detection == "peak":
+        level, size = _frame_level(source, rate)
+    else:
+        raise ValueError("detection is peak or rms")
     db = 20 * np.log10(np.maximum(level, 1e-9))
     over = db - threshold_db
     half = knee_db / 2
     reduction = np.where(over <= -half, 0.0,
                          np.where(over >= half, over * (1 - 1 / ratio),
                                   (1 - 1 / ratio) * (over + half) ** 2 / (2 * max(knee_db, 1e-9))))
-    # Gain reduction rises at the attack and falls at the release
-    smoothed = _smooth(reduction, attack_ms, release_ms)
+    # Gain reduction rises at the attack and falls at the release, unless the level it
+    # came from was smoothed already
+    smoothed = reduction if detection == "rms" else _smooth(reduction, attack_ms, release_ms)
     gain = 10 ** ((makeup_db - _to_samples(smoothed, size, len(np.asarray(audio)))) / 20)
     out, mono = _2d(audio)
     return _back(out * gain[:, None].astype(np.float32), mono)

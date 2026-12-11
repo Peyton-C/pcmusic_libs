@@ -56,6 +56,22 @@ def test_sends_fold_into_their_stems():
     assert np.array_equal(wet["Other"], dry["Other"])
 
 
+def test_drum_throws_ring_in_the_drums():
+    hits = buses()["Drums"]
+    dry = mixchain.chain({"Drums": hits}, RATE)
+    wet = mixchain.chain({"Drums": hits, "Drum Throws": hits}, RATE)
+    assert rms(wet["Drums"] - dry["Drums"]) > 0.001
+    for stem in ("Bass", "Other", "Vocals"):
+        assert np.array_equal(wet[stem], dry[stem])
+
+
+def test_vocal_makeup():
+    vocal = {"Vocals": buses()["Vocals"]}
+    plain = mixchain.chain(vocal, RATE, mixchain.Settings(room_db=-90))
+    made_up = mixchain.chain(vocal, RATE, mixchain.Settings(room_db=-90, vocal_makeup=3.0))
+    assert 20 * np.log10(rms(made_up["Vocals"]) / rms(plain["Vocals"])) == pytest.approx(3.0, abs=0.05)
+
+
 def test_bass_ducks_under_the_kick():
     b = buses()
     plain = mixchain.chain(b, RATE, mixchain.Settings(duck_db=0))["Bass"]

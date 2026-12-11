@@ -12,7 +12,7 @@ An `Arrangement` takes the mashup's `Grid`, a sample rate and its sources by nam
 | `curve(keyframes)` | A section curve from (bar, dB) keyframes, for `mixchain.chain` |
 | `render()` | Each bus as an array, the mashup's length |
 
-Bars count from 1 on both sides and may be fractional, so bar 2.75 is the last beat of bar 2. A placement has 10 ms and 15 ms raised-cosine fades by default, and takes a `gain_db` and an `effect`, a function of the cut audio and the rate, applied before the fades. Name the buses as `mixchain.chain` does: Drums, Bass, Other, Vocals, Backing, Vocal Throws and Other Throws.
+Bars count from 1 on both sides and may be fractional, so bar 2.75 is the last beat of bar 2. A placement has 10 ms and 15 ms raised-cosine fades by default, and takes a `gain_db` and an `effect`, a function of the cut audio and the rate, applied before the fades. Name the buses as `mixchain.chain` does: Drums, Bass, Other, Vocals, Backing, Vocal Throws, Other Throws and Drum Throws.
 
 A source on the mashup's tempo is cut sample for sample. One on another tempo or key goes through rubberband a placement at a time, stretched to fill exactly the bars it is given. Pass `cache` to keep those results.
 
