@@ -28,6 +28,8 @@ pcmusic needs Python 3.11 or newer, numpy and SciPy. Reading and writing audio n
 | `pcmusic.qa` | Checks on a render: loudness, grid lock, weak joins, dead air, empty beds and listening chunks. See [docs/qa.md](docs/qa.md) |
 | `pcmusic.lyrics` | Timed lyrics in one model, from Apple's TTML and to each format they are stored in. See [docs/lyrics.md](docs/lyrics.md) |
 | `pcmusic.sections` | Section cues from the parts lyrics label, moved to bar lines. See [docs/sections.md](docs/sections.md) |
+| `pcmusic.catalog` | A stem collection's files grouped into songs, each song's copies ranked cleanest first. See [docs/catalog.md](docs/catalog.md) |
+| `pcmusic.pairs` | Pairs of songs whose keys and tempos fit, ranked, for mashups. See [docs/pairs.md](docs/pairs.md) |
 | `pcmusic.key` | Keys as Ab, Abm or Camelot 8A, how two keys relate, and the shift that matches one to another |
 | `pcmusic.tempo` | How far a song is stretched to another tempo, allowing half and double time |
 | `pcmusic.units` | Samples, seconds, analysis frames and decibels |

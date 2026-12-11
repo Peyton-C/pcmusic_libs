@@ -14,7 +14,7 @@ A marker is tokens separated by spaces, in one of two forms.
 
 | Token | Meaning |
 | --- | --- |
-| `Official` | Official stems |
+| `Official` | Real stems with no part separated: official stem releases, multitracks, and any other source that guarantees it |
 | `FN` | Fortnite Festival |
 | `RB` | Rock Band |
 | `RF`, `HY`, `DE` | Separated by roformer, hybrid or demucs, best first |
