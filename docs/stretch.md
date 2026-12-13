@@ -5,6 +5,7 @@
 | --- | --- |
 | `stretch(samples, rate, ratio, semitones, formant, cache)` | Audio `ratio` times as long and `semitones` higher |
 | `to_tempo(samples, rate, source_bpm, target_bpm)` | Audio at one tempo played at another |
+| `resample(samples, semitones)` | Audio shifted by playing it faster or slower, without rubberband. Fade its ends first |
 
 rubberband runs its R3 engine with centre focus. Pass `formant=True` for vocals, so a shifted voice keeps its character. The result is exactly `round(len * ratio)` frames, and its level is the input's, since pcmusic scales peaks down before rubberband and back after.
 

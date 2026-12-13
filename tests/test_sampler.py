@@ -112,3 +112,44 @@ def test_choke():
     second = int(round(0.125 * RATE))
     assert np.allclose(choked[second:], shot.audio[:len(choked) - second], atol=1e-6)
     assert not np.allclose(ringing[second:], shot.audio[:len(ringing) - second], atol=1e-3)
+
+
+def _peak_hz(audio) -> float:
+    spectrum = np.abs(np.fft.rfft(audio * np.hanning(len(audio)), n=1 << 17))
+    return np.fft.rfftfreq(1 << 17, 1 / RATE)[np.argmax(spectrum)]
+
+
+def test_resample_plays_a_wide_range():
+    t = np.arange(int(0.4 * RATE)) / RATE
+    tone = (0.5 * np.sin(2 * np.pi * 110.0 * t)).astype(np.float32)
+    shot = sampler.cut(tone, RATE, 0.0, 0.4, pitch=45)
+    inst = sampler.Instrument([shot], resample=True)
+    for pitch in (40, 59):
+        out = sampler.play(inst, [Note(0.0, 4.0, pitch)], GRID, RATE)[:, 0]
+        assert _peak_hz(out) == pytest.approx(110.0 * 2 ** ((pitch - 45) / 12), rel=0.01)
+        # Higher is shorter, as on a hardware sampler
+        assert len(out) == pytest.approx(len(tone) / 2 ** ((pitch - 45) / 12), abs=1)
+    with pytest.raises(ValueError):
+        sampler.play(inst, [Note(0.0, 1.0, 45 + 25)], GRID, RATE)
+    # A shot between notes is tuned by its fractional pitch
+    flat = sampler.Instrument([sampler.cut(tone, RATE, 0.0, 0.4, pitch=44.5)], resample=True)
+    out = sampler.play(flat, [Note(0.0, 4.0, 45)], GRID, RATE)[:, 0]
+    assert _peak_hz(out) == pytest.approx(110.0 * 2 ** (0.5 / 12), rel=0.005)
+
+
+def test_gains_and_pans():
+    shot = sampler.cut(stem([(kick(), 0.0)]), RATE, GRID.time_at(0.0), 0.2)
+    inst = sampler.Instrument([shot])
+    hits = [drums.Hit("kick", b, -6.0, 127) for b in (0.0, 1.0, 2.0)]
+    out = sampler.play(inst, hits, GRID, RATE, gains=[0, -6, 0], pans=[0, 0, -1])
+    parts = [out[int(round(GRID.time_at(b) * RATE)) - int(round(GRID.time_at(0) * RATE)):][:len(shot.audio)]
+             for b in (0.0, 1.0, 2.0)]
+    assert np.allclose(parts[1], parts[0] * 10 ** (-6 / 20), atol=1e-6)
+    assert np.allclose(parts[2][:, 0], parts[0][:, 0], atol=1e-6) and not parts[2][:, 1].any()
+    # A mono shot comes out stereo once it is panned
+    mono = sampler.Instrument([sampler.cut(stem([(kick(), 0.0)])[:, 0], RATE, GRID.time_at(0.0), 0.2)])
+    assert sampler.play(mono, hits[:1], GRID, RATE, pans=[0.5]).shape[1] == 2
+    with pytest.raises(ValueError):
+        sampler.play(inst, hits, GRID, RATE, pans=[0])
+    with pytest.raises(ValueError):
+        sampler.play(inst, hits[:1], GRID, RATE, pans=[2])

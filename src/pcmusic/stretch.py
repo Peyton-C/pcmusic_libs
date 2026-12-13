@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 
 import numpy as np
+from scipy import signal
 
 from . import audio as audio_io
 
@@ -94,6 +95,20 @@ def stretch(samples: np.ndarray, rate: int, *, ratio: float = 1.0, semitones: fl
     if path:
         np.save(path, out)
     return out[:, 0] if mono else out
+
+
+def resample(samples: np.ndarray, semitones: float) -> np.ndarray:
+    """Audio shifted by `semitones` as a sampler does it, by playing it faster or slower,
+    so a higher note is also shorter. It needs no rubberband, keeps an attack sharp, and
+    holds up over far wider shifts than stretch, where a one-shot smears.
+
+    The audio is taken to repeat, so fade its ends to silence first, as sampler.cut does.
+    """
+    samples = np.asarray(samples, dtype=np.float32)
+    length = round(len(samples) / 2 ** (semitones / 12))
+    if semitones == 0 or not len(samples):
+        return samples.copy()
+    return signal.resample(samples, max(1, length), axis=0).astype(np.float32)
 
 
 def to_tempo(samples: np.ndarray, rate: int, source_bpm: float, target_bpm: float, **kwargs) -> np.ndarray:

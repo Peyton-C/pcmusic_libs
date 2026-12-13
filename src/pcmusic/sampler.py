@@ -31,6 +31,10 @@ LAYER_DB = 1.5
 CHOKE_MS = 5.0
 # How far a pitched shot is shifted to play a note, in semitones, before it sounds unlike itself
 MAX_SHIFT = 2.0
+# The same when the shot is resampled, as a hardware sampler plays its keys. Elf on the Shelf
+# played one Last Christmas bass note across 20 semitones this way (ElfWorkshop/sampler.py),
+# which rubberband's 2 would have refused.
+MAX_RESAMPLE = 24.0
 
 
 @dataclass
@@ -38,7 +42,7 @@ class Shot:
     audio: np.ndarray       # (frames, channels) float32, faded
     rate: int
     level: float            # dBFS at the peak, on the 10 ms smoothed envelope
-    pitch: int | None = None
+    pitch: float | None = None  # a MIDI note, fractional when the sound is off concert pitch
     at: float | None = None  # seconds into its source where it was cut
 
 
@@ -48,9 +52,10 @@ def _level(audio: np.ndarray, rate: int) -> float:
 
 
 def cut(audio, rate: int, at: float, length: float, *, fade_in_ms: float = FADE_IN_MS,
-        fade_out_ms: float = FADE_OUT_MS, pitch: int | None = None) -> Shot:
+        fade_out_ms: float = FADE_OUT_MS, pitch: float | None = None) -> Shot:
     """A one-shot `length` seconds long from `at` seconds into the audio. Give `pitch`,
-    a MIDI note, for a pitched sound such as an 808, to play notes with it."""
+    a MIDI note, for a pitched sound such as an 808, to play notes with it. A sound
+    recorded 38 cents flat of D2 is 37.62, and its notes then play in tune."""
     audio = np.asarray(audio, dtype=np.float32)
     audio = audio[:, None] if audio.ndim == 1 else audio
     first = int(round(at * rate))
@@ -66,13 +71,19 @@ def cut(audio, rate: int, at: float, length: float, *, fade_in_ms: float = FADE_
 @dataclass
 class Instrument:
     """Shots played as one sound. Velocity picks among them by level, and shots of one
-    level take turns. Pitched shots play a note from the nearest pitch."""
+    level take turns. Pitched shots play a note from the nearest pitch, shifted through
+    rubberband at the shot's own length, or with `resample` by playing it faster or slower."""
 
     shots: list[Shot]
-    max_shift: float = MAX_SHIFT
+    max_shift: float | None = None  # MAX_SHIFT, or MAX_RESAMPLE with resample
+    resample: bool = False
     _turn: dict = field(default_factory=dict, repr=False)
 
-    def pick(self, velocity: int = 127, pitch: int | None = None) -> tuple[Shot, float, int]:
+    def __post_init__(self):
+        if self.max_shift is None:
+            self.max_shift = MAX_RESAMPLE if self.resample else MAX_SHIFT
+
+    def pick(self, velocity: int = 127, pitch: float | None = None) -> tuple[Shot, float, float]:
         """The shot for a velocity and pitch, the gain in dB to play it at, and the
         semitones to shift it."""
         if not self.shots:
@@ -99,7 +110,7 @@ class Instrument:
 
 
 def harvest(audio, rate: int, grid: Grid, hits, *, lane: str | None = None, others=(), gap: float = 0.01,
-            longest: float = LONGEST, layers: int = 3, robins: int = 2, pitch: int | None = None,
+            longest: float = LONGEST, layers: int = 3, robins: int = 2, pitch: float | None = None,
             fade_in_ms: float = FADE_IN_MS, fade_out_ms: float = FADE_OUT_MS) -> Instrument:
     """An instrument cut from a stem at its hits, as drums.hits finds them.
 
@@ -136,8 +147,19 @@ def harvest(audio, rate: int, grid: Grid, hits, *, lane: str | None = None, othe
     return Instrument(shots)
 
 
+def _pan(audio: np.ndarray, pan: float) -> np.ndarray:
+    """Turns the far side down and leaves the near one, so a stereo shot keeps its width
+    and a panned hit is never louder than a centred one."""
+    if not pan:
+        return audio
+    audio = np.repeat(audio, 2, axis=1) if audio.shape[1] == 1 else audio
+    if audio.shape[1] != 2:
+        raise ValueError(f"only mono and stereo shots pan, not {audio.shape[1]} channels")
+    return audio * np.array([1 - max(0.0, pan), 1 + min(0.0, pan)], np.float32)
+
+
 def play(instruments, events, grid: Grid, rate: int, *, start: float = 0.0, end: float | None = None,
-         fade_out_ms: float = FADE_OUT_MS, choke: bool = True, cache: str | None = None) -> np.ndarray:
+         gains=None, pans=None, fade_out_ms: float = FADE_OUT_MS, choke: bool = True, cache: str | None = None) -> np.ndarray:
     """Hits or notes played with one-shots along a grid, as audio from beat `start` to
     `end`, or to where the last shot ends.
 
@@ -145,8 +167,19 @@ def play(instruments, events, grid: Grid, rate: int, *, start: float = 0.0, end:
     events. A hit plays its shot until the next hit of its lane, or to the shot's end
     with choke=False. A midi.Note picks a shot by its pitch and plays until the note
     ends. Either is cut off with a `fade_out_ms` fade, as the build gated its stomps.
-    Shifted shots go through rubberband, with `cache` passed to stretch.
+    Shifted shots go through rubberband, with `cache` passed to stretch, unless their
+    instrument resamples.
+
+    `gains` in dB, on top of velocity, and `pans` from -1, left, to 1, right, hold one
+    value an event, in the order of `events`.
     """
+    events = list(events)
+    gains = [0.0] * len(events) if gains is None else list(gains)
+    pans = [0.0] * len(events) if pans is None else list(pans)
+    if not len(events) == len(gains) == len(pans):
+        raise ValueError("gains and pans need one value an event")
+    if any(not -1 <= p <= 1 for p in pans):
+        raise ValueError("a pan runs from -1 to 1")
     # A shot keeps its own decay. Vroom Vroom's kicks harvested from its summed drums and
     # played back on its 144 kicks gave 113 back to drums.hits, every one within 1 ms; the
     # rest are in rolls 0.2 s apart, where the song's kick dies away and the 0.5 s shot,
@@ -159,7 +192,7 @@ def play(instruments, events, grid: Grid, rate: int, *, start: float = 0.0, end:
             later[e.lane] = e.beat
     shifted: dict = {}
     placed = []
-    for e in events:
+    for e, extra, pan in zip(events, gains, pans):
         if isinstance(instruments, Instrument):
             inst = instruments
         else:
@@ -173,16 +206,19 @@ def play(instruments, events, grid: Grid, rate: int, *, start: float = 0.0, end:
             raise ValueError(f"a shot is at {shot.rate} Hz, not {rate}")
         sound = shot.audio
         if semitones:
-            if (id(shot), semitones) not in shifted:
-                shifted[(id(shot), semitones)] = stretch.stretch(sound, rate, semitones=semitones, cache=cache)
-            sound = shifted[(id(shot), semitones)]
+            key = (id(shot), semitones, inst.resample)
+            if key not in shifted:
+                shifted[key] = (stretch.resample(sound, semitones) if inst.resample else
+                                stretch.stretch(sound, rate, semitones=semitones, cache=cache))
+            sound = shifted[key]
         stop = e.end if note else stops.get(id(e))
         if stop is not None:
             keep = int(round((grid.time_at(stop) - grid.time_at(e.start if note else e.beat)) * rate))
             if keep < len(sound):
                 out_ms = fade_out_ms if note else CHOKE_MS
                 sound = dsp.fade(sound[:keep], rate, 0.0, min(out_ms, 500 * keep / rate))
-        placed.append((grid.time_at(e.start if note else e.beat), sound * np.float32(10 ** (gain / 20))))
+        sound = _pan(sound * np.float32(10 ** ((gain + extra) / 20)), pan)
+        placed.append((grid.time_at(e.start if note else e.beat), sound))
     origin = grid.time_at(start)
     length = 0 if end is None else int(round((grid.time_at(end) - origin) * rate))
     placed = [(int(round((t - origin) * rate)), s) for t, s in placed if end is None or t < grid.time_at(end)]
