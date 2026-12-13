@@ -153,3 +153,35 @@ def test_gains_and_pans():
         sampler.play(inst, hits, GRID, RATE, pans=[0])
     with pytest.raises(ValueError):
         sampler.play(inst, hits[:1], GRID, RATE, pans=[2])
+
+
+def test_find_one_of_each_sound():
+    # Four kicks and three snares, the second kick the loudest
+    audio = stem([(kick(0.8 if b == 2 else 0.5), b) for b in (0, 2, 4, 6)] + [(snare(), b) for b in (1, 3, 5)])
+    found = sampler.find(audio, RATE, GRID)
+    assert len(found) == 2
+    low = max(found, key=lambda f: f.bands[0])
+    high = max(found, key=lambda f: f.bands[2])
+    assert low is not high
+    # At the attack or a hair before it, never after, where it would lose the click
+    assert 0 <= GRID.time_at(2) - low.at <= 0.004
+    assert low.length == pytest.approx(0.5, abs=0.005) and low.clear is None
+    assert min(abs(GRID.time_at(b) - high.at) for b in (1, 3, 5)) <= 0.004
+    assert len(sampler.find(audio, RATE, GRID, alike=0, count=None)) == 7
+    assert all(GRID.time_at(4) - 0.01 <= f.at < GRID.time_at(6) for f in sampler.find(audio, RATE, GRID, start=4, end=6))
+    assert sampler.find(np.zeros((RATE, 2), np.float32), RATE, GRID) == []
+
+
+def test_find_prefers_the_cut_nothing_plays_over():
+    audio = stem([(kick(), b) for b in (0, 2, 4)])
+    others = np.zeros_like(audio)
+    others[:int(GRID.time_at(3.5) * RATE)] = 0.2
+    best = sampler.find(audio, RATE, GRID, others=others)[0]
+    assert best.at == pytest.approx(GRID.time_at(4), abs=0.004) and best.clear > 60
+
+
+def test_find_reads_a_held_pitch():
+    t = np.arange(int(0.45 * RATE)) / RATE
+    tone = 0.5 * np.sin(2 * np.pi * 440 * 2 ** ((37.6 - 69) / 12) * t) * np.exp(-t / 0.5)
+    assert sampler.find(stem([(tone, 0)]), RATE, GRID)[0].pitch == pytest.approx(37.6, abs=0.1)
+    assert sampler.find(stem([(snare(), 0)]), RATE, GRID)[0].pitch is None

@@ -11,8 +11,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
+from scipy import signal
 
-from . import dsp, qa, stretch
+from . import drums, dsp, harmony, levels, qa, stretch
 from .grid import Grid
 from .midi import Note
 
@@ -35,6 +36,21 @@ MAX_SHIFT = 2.0
 # played one Last Christmas bass note across 20 semitones this way (ElfWorkshop/sampler.py),
 # which rubberband's 2 would have refused.
 MAX_RESAMPLE = 24.0
+
+# What a found shot's energy is split into: low, middle and high
+LOW_HZ = 150.0
+HIGH_HZ = 2500.0
+# An onset is timed on an envelope smoothed over 10 ms, which is late for a cut: Last
+# Christmas's kick clicks 6 ms before it. A cut walks back to the start of the attack, while
+# the sound stays within this much of its peak, and no further than this
+ATTACK_DB = 20.0
+ATTACK = 0.02
+# Two cuts whose octave bands differ by less than this, RMS, are the same sound again
+ALIKE_DB = 4.0
+# A found shot's pitch is read at harmony's rate, down to a bass guitar's low B
+PITCH_MIN = 30.0
+# Past this much clear of the other stems, more makes a cut no cleaner to the ear
+CLEAR_DB = 30.0
 
 
 @dataclass
@@ -156,6 +172,103 @@ def _pan(audio: np.ndarray, pan: float) -> np.ndarray:
     if audio.shape[1] != 2:
         raise ValueError(f"only mono and stereo shots pan, not {audio.shape[1]} channels")
     return audio * np.array([1 - max(0.0, pan), 1 + min(0.0, pan)], np.float32)
+
+
+@dataclass
+class Found:
+    """A place in a stem to cut a one-shot from."""
+
+    at: float               # seconds, at the start of the attack
+    length: float           # seconds to the next hit, or the longest asked for
+    level: float            # dBFS at the peak, as a Shot's
+    clear: float | None     # dB the stem is over the other stems while it sounds
+    bands: tuple[float, float, float]   # dB of its energy that is low, middle and high
+    pitch: float | None     # the MIDI note it holds, or None where it holds none
+
+
+def _bands(part: np.ndarray, rate: int, edges) -> np.ndarray:
+    """The share of a cut's energy between each two edges in Hz, in dB, no lower than -40."""
+    power = (np.abs(np.fft.rfft(part, axis=0)) ** 2).sum(axis=1)
+    index = np.searchsorted(np.fft.rfftfreq(len(part), 1 / rate), edges)
+    shares = np.array([power[lo:hi].sum() for lo, hi in zip(index, index[1:])]) / max(power.sum(), 1e-20)
+    return 10 * np.log10(np.maximum(shares, 1e-4))
+
+
+def _attack(audio: np.ndarray, rate: int, at: float) -> float:
+    """Where the sound an onset found starts, walked back a millisecond at a time."""
+    size = max(1, round(0.001 * rate))
+    first = int(round(at * rate))
+    peak = float(np.abs(audio[first:first + 30 * size]).max(initial=0.0))
+    floor = peak * 10 ** (-ATTACK_DB / 20)
+    start = first
+    while start - size >= max(0, first - ATTACK * rate) and np.abs(audio[start - size:start]).max() >= floor:
+        start -= size
+    # A millisecond of room for cut's fade in
+    return max(0, start - size) / rate
+
+
+def _held_pitch(part: np.ndarray, rate: int) -> float | None:
+    """The note most of a cut holds. A kick falls through its pitches and a snare has none."""
+    mono = signal.resample(part.mean(axis=1), max(2, round(len(part) * harmony.RATE / rate)))
+    # Room for the tracker's last frames, which it reads only where a whole one fits
+    track = harmony.pitch(np.pad(mono, (0, 2048)), harmony.RATE, fmin=PITCH_MIN, fmax=1000.0)
+    held = track[np.isfinite(track)]
+    # Noise reads as a steady pitch for a few frames by chance, so it must hold a fair part of the cut
+    if len(held) < max(4, 0.15 * len(mono) / harmony.YIN_HOP):
+        return None
+    notes = 69 + 12 * np.log2(held / 440)
+    near = np.abs(notes - np.median(notes)) < 0.5
+    return round(float(np.median(notes[near])), 2) if near.mean() >= 0.7 else None
+
+
+def find(audio, rate: int, grid: Grid, *, start: float | None = None, end: float | None = None, others=None,
+         longest: float = LONGEST, shortest: float = 0.08, count: int | None = 12,
+         alike: float = ALIKE_DB) -> list[Found]:
+    """Where in a stem to cut one-shots, best first, from beat `start` to `end`.
+
+    Every onset is a candidate, as long as the gap to the next one, up to `longest`
+    seconds, and those under `shortest` are dropped. `others` is the song's other stems
+    summed: a separated stem bleeds where they play, so a sparse intro cuts cleaner than
+    a chorus. A cut ranks by its level, its length and how far clear of `others` it is,
+    all in dB, so half the length costs as much as half the level.
+
+    Up to `count` are returned, and one that sounds like a better one, within `alike` dB
+    across its octaves, is left out: a song plays its kick two hundred times.
+    """
+    audio = np.asarray(audio, dtype=np.float32)
+    audio = audio[:, None] if audio.ndim == 1 else audio
+    # The onsets past the end too, since a cut there must stop at the first of them
+    onsets = [_attack(audio, rate, grid.time_at(h.beat)) for h in drums.hits(audio, rate, grid, start, lane="")]
+    stop = len(audio) / rate if end is None else grid.time_at(end) - drums.LEAD
+    spans = [(t, min(longest, later - t)) for t, later in zip(onsets, onsets[1:] + [len(audio) / rate]) if t < stop]
+    spans = [(t, length) for t, length in spans if length >= shortest]
+    if not spans:
+        return []
+    clear = None
+    if others is not None:
+        edges = np.array([(t, t + length) for t, length in spans]).ravel()
+        clear = (levels.spans_db(audio, rate, edges) - levels.spans_db(others, rate, edges))[::2]
+    ranked = []
+    for i, (t, length) in enumerate(spans):
+        part = audio[int(round(t * rate)):int(round((t + length) * rate))]
+        level = _level(part, rate)
+        score = level + 20 * np.log10(length / longest) + (0.0 if clear is None else min(clear[i], CLEAR_DB))
+        ranked.append((score, i, t, length, level, part))
+    ranked.sort(key=lambda r: -r[0])
+    octaves = np.r_[0.0, 62.5 * 2.0 ** np.arange(8), rate / 2 + 1]
+    out, heard = [], []
+    for _, i, t, length, level, part in ranked:
+        if count is not None and len(out) >= count:
+            break
+        sound = _bands(part, rate, octaves)
+        if any(np.sqrt(np.mean((sound - h) ** 2)) < alike for h in heard):
+            continue
+        heard.append(sound)
+        low, mid, high = (round(float(v), 1) for v in _bands(part, rate, (0.0, LOW_HZ, HIGH_HZ, rate / 2 + 1)))
+        out.append(Found(round(float(t), 4), round(float(length), 4), level,
+                         None if clear is None else round(float(clear[i]), 1), (low, mid, high),
+                         _held_pitch(part, rate)))
+    return out
 
 
 def play(instruments, events, grid: Grid, rate: int, *, start: float = 0.0, end: float | None = None,

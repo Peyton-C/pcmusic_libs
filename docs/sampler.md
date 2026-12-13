@@ -4,8 +4,18 @@
 | Function | What |
 | --- | --- |
 | `cut(audio, rate, at, length, pitch)` | A `Shot`, `length` seconds from `at`, with a 1 ms fade in and 28 ms out |
+| `find(audio, rate, grid, start, end, others, longest)` | The places in a stem to cut from, best first |
 | `harvest(audio, rate, grid, hits, lane, others)` | An `Instrument` cut from a stem at its hits |
 | `play(instruments, events, grid, rate, start, end)` | Hits or notes played to an array, its first frame at song beat `start` |
+
+`find` returns a `Found` for each sound worth cutting, up to `count` of them, leaving out repeats of one already found. `at` is the start of its attack and `length` runs to the next onset, or `longest`.
+
+| Field | What |
+| --- | --- |
+| `level` | Its peak in dBFS |
+| `clear` | How many dB the stem is over `others`, the song's other stems summed. A separated stem bleeds where they play, so higher is cleaner |
+| `bands` | How much of its energy is under 150 Hz, in the middle and over 2.5 kHz, in dB of the whole. A kick is nearly all low, a hat nearly all high, and a snare has more of both the others than a kick |
+| `pitch` | The MIDI note it holds, if any, fractional. A chord may read as none, or as a note under it |
 
 `harvest` takes hits from `pcmusic.drums`. Each cut runs to the next hit of any lane, half a second at most, and keeps only the hits nothing else starts on. It sorts those by level into `layers` and keeps the longest `robins` of each. Cut from the unfiltered stem or a multitrack's file, not a band lane, which has lost the rest of the sound.
 
