@@ -1,5 +1,5 @@
 # Stretch
-`pcmusic.stretch` time-stretches and pitch-shifts through the rubberband command-line tool. Install it with Homebrew, or set `PCMUSIC_RUBBERBAND` to it. It also needs FFmpeg.
+`pcmusic.stretch` time-stretches and pitch-shifts through the rubberband command-line tool. Put `rubberband` on your PATH (`brew install rubberband` on macOS, `apt install rubberband-cli` on Debian/Ubuntu), or set `PCMUSIC_RUBBERBAND` to it. It also needs FFmpeg.
 
 | Function | What |
 | --- | --- |

@@ -4,9 +4,11 @@ version = "0.1.0"
 description = "Shared libraries for a family of music projects"
 readme = "README.md"
 license = "MIT"
-# 3.11, so bejeweled can adopt it as well as Red Wine Supernova
 requires-python = ">=3.11"
 dependencies = ["numpy>=1.26", "scipy>=1.11"]
+
+[project.urls]
+Repository = "https://github.com/Peyton-C/pcmusic_libs"
 
 [project.optional-dependencies]
 # Beat This hears beats for the grid. It brings torch, so it is left out unless asked for.

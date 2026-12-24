@@ -2,13 +2,15 @@
 Various shared libraries used across my music related projects
 
 ## Install
-From a sibling project managed with uv:
+With uv:
 
-```
-uv add --editable ../pcmusic_libs
+```sh
+uv add "pcmusic @ git+https://github.com/Peyton-C/pcmusic_libs"
 ```
 
-pcmusic needs Python 3.11 or newer, numpy and SciPy. Reading and writing audio needs FFmpeg on your PATH, or set `PCMUSIC_FFMPEG` to its path. Stretching needs rubberband, from Homebrew, or set `PCMUSIC_RUBBERBAND`. Rendering MIDI needs `swiftc` on macOS or FluidSynth. Tracking beats needs Beat This, which brings torch, so add the `grid` extra for it: `uv add --editable ../pcmusic_libs --extra grid`. Tests run with `uv run pytest`, and the audio tests skip without FFmpeg or rubberband.
+For local co-development from a sibling checkout, use `uv add --editable ../pcmusic_libs`.
+
+pcmusic needs Python 3.11 or newer, numpy and SciPy. Reading and writing audio needs FFmpeg on your PATH, or set `PCMUSIC_FFMPEG` to its path. Stretching needs rubberband on your PATH (`brew install rubberband` on macOS, `apt install rubberband-cli` on Debian/Ubuntu), or set `PCMUSIC_RUBBERBAND`. Rendering MIDI needs `swiftc` on macOS or FluidSynth. Tracking beats needs Beat This, which brings torch, so add the `grid` extra for it: `uv add "pcmusic[grid] @ git+https://github.com/Peyton-C/pcmusic_libs"`. Tests run with `uv run pytest`, and the audio tests skip without FFmpeg or rubberband.
 
 ## Modules
 | Module | What |

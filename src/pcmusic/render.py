@@ -31,7 +31,9 @@ SOUNDFONTS = (
     "/usr/share/soundfonts/FluidR3_GM.sf2",
     "/usr/share/sounds/sf2/default-GM.sf2",
     "/opt/homebrew/share/soundfonts/*.sf2",
+    "/opt/homebrew/share/fluid-synth/sf2/*.sf2",
     "/usr/local/share/soundfonts/*.sf2",
+    "/usr/local/share/fluid-synth/sf2/*.sf2",
 )
 
 

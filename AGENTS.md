@@ -5,7 +5,7 @@ The project is always written `pcmusic`, fully lowercase, everywhere: prose, hea
 
 The name is a pun on the record label PC Music and on the author's initials, PC. The label is written `PC Music`, as it writes itself. Where both could be meant, say "the label", so it never reads as the project. Nothing here borrows the label's artwork, logos or artist names.
 
-The sibling projects are `bejeweled`, `Blank Space`, `Crystalize`, `pink diamond`, `Rhinestone Heart`, `Red Wine Supernova`, `Supercut`, `Track 10` and `QEngine`, each written as its own AGENTS.md says.
+The sibling projects are `bejeweled`, `Crystalize`, `pink diamond`, `Rhinestone Heart`, `Supercut`, `Track 10` and `QEngine`, each written as its own AGENTS.md says.
 
 ## What goes where
 `README.md` is what someone needs to add a pcmusic library to their project and find the one they want, nothing more. It does not carry the depth.
@@ -17,7 +17,7 @@ Technical detail is welcome in `docs/`, more so than in the README. Formats, lay
 That is mechanism, not evidence, and the distinction matters. Which atom a field is written to is mechanism and can be documented. The files and players that proved it are evidence, and stay out under the rule below.
 
 ## Documentation voice
-The house style is pink diamond's, the same as bejeweled's and Red Wine Supernova's. The docs follow it, and a new one should too.
+The house style is pink diamond's, the same as bejeweled's and Supercut's. The docs follow it, and a new one should too.
 
 **Be short.** Roughly half the length of a first draft. State what a library does and, if it is not obvious, why. Then stop.
 
@@ -42,7 +42,7 @@ Drafts written without this file in mind tend to need the same fixes: they run a
 Once a doc has been rewritten to this style, it is right where it contradicts this file, and this file should be updated.
 
 ## Code
-pcmusic holds the libraries shared across the sibling projects, so a format or an analysis is written once and read the same way everywhere. There is no code yet.
+pcmusic holds the libraries shared across the sibling projects, so a format or an analysis is written once and read the same way everywhere.
 
 Supercut is the first project to use pcmusic, so its needs come first when a library's interface is being decided. Most of what goes in here already exists in a sibling and is taken from it:
 
@@ -50,19 +50,17 @@ Supercut is the first project to use pcmusic, so its needs come first when a lib
 | --- | --- |
 | Supercut | Agent-driven mashup tool, the first user of pcmusic |
 | bejeweled | Stem and general audio multitool |
-| Blank Space | Audio metadata editor |
 | Track 10 | NI stem player for macOS and Linux |
 | pink diamond | Agent-driven DJ software built on Apple Music's AutoMix |
 | Rhinestone Heart | pink diamond for Mixxx |
 | Crystalize | MCP server for FUSER |
-| Red Wine Supernova | Agentic light shows designed from music tracks |
 | QEngine | inMusic Engine OS emulator, further from the rest, but code may come from it |
 
 pcmusic is Python, managed with uv. Tests run with `uv run pytest`. Analysis, DSP and fetching lyrics stay in Python, since every project that needs them is Python already.
 
 Projects in other languages reach pcmusic through files, not bindings. Analysis results and lyrics are written as JSON with a versioned schema documented in `docs/`, and a Swift or C program reads that file or runs pcmusic to get it. A change to a schema bumps its version.
 
-A C library will hold what C and Swift programs need from a file: the stem manifest, pcmusic's JSON tags and the lyrics storage formats. It is not written yet and is expected to come out of Blank Space's core. Keep it to file metadata.
+A C library will hold what C and Swift programs need from a file: the stem manifest, pcmusic's JSON tags and the lyrics storage formats. It is not written yet. Keep it to file metadata.
 
 Lyrics go through one model. Each source format, Apple's TTML first, converts into it, and each storage format converts to and from it. The model's JSON tag is the complete copy; LRC, `SYLT` and the other storage formats hold less, so they are written from it and never replace it.
 

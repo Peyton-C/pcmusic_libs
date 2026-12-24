@@ -1,7 +1,7 @@
 """Time-stretch and pitch-shift through the rubberband command-line tool, with a cache.
 
 rubberband runs its R3 engine with --centre-focus always, and -F for formants on vocals,
-as the mashup builds did. Install it with Homebrew, or set PCMUSIC_RUBBERBAND to it.
+as the mashup builds did. Put rubberband on PATH, or set PCMUSIC_RUBBERBAND to it.
 """
 from __future__ import annotations
 
