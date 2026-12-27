@@ -629,8 +629,11 @@ def test_partial_alignment_coverage_blocks_likely_real(synth):
     assert any("low_alignment_coherence" in s["reason_codes"] for s in r.sections)
 
 
-@pytest.mark.parametrize("graft_sec", [2.0, 3.0])
-@pytest.mark.parametrize("start_sec", [2.0, 7.0, 11.0])
+@pytest.mark.parametrize("graft_sec,start_sec", [
+    (2.0, 0.5), (2.0, 4.5), (2.0, 8.5),   # active 2.0 s grafts (no 0.8 s pause inside)
+    (2.5, 0.5), (2.5, 7.0), (2.5, 11.0),  # 2.5 s grafts across positions
+    (3.0, 2.0), (3.0, 7.0), (3.0, 11.0),  # 3.0 s grafts straddling 0.8 s vocal pauses
+])
 @pytest.mark.parametrize("part", ["vocals", "backing"])
 def test_short_grafts_detected_across_positions_and_parts(synth, graft_sec, start_sec, part):
     s0 = int(round(start_sec * RATE))
@@ -642,7 +645,10 @@ def test_short_grafts_detected_across_positions_and_parts(synth, graft_sec, star
     assert r.verdict != "likely_real"
     flagged = [s for s in r.sections if s["verdict"] == "likely_separated"]
     assert flagged
-    # Refined edges should hug the true graft within ~1.25 s
+    # Every flagged section strictly meets minimum duration and N_eff, with tight edges
+    for sec in flagged:
+        assert sec["end"] - sec["start"] >= prov.MIN_DETECTABLE_GRAFT_SECONDS - 1e-3
+        assert sec["n_eff"] >= prov.SECTION_MIN_NEFF
     assert any(abs(s["start"] - start_sec) <= 1.25 and abs(s["end"] - (start_sec + graft_sec)) <= 1.25
                for s in flagged)
 
@@ -793,4 +799,112 @@ def test_excerpt_origin_and_muxed_container_start_times(tmp_path, synth):
     assert doc_mux["measurements"]["muxed"] is True
     assert "shared_audio" in doc_mux["reason_codes"]
     assert doc_mux["measurements"]["pa"] >= 0.45
+
+
+@needs_ffmpeg
+def test_nested_standalone_timestamps_shifted_on_excerpt(tmp_path, synth):
+    # Graft vocal at 10..14 s in a 20 s clip; analyze excerpt starting at 4.0 s
+    grafted_v = synth["vocals"].copy()
+    grafted_v[10 * RATE:14 * RATE] = synth["sep_vocals"][10 * RATE:14 * RATE]
+    mix_path = audio.write(tmp_path / "mix.wav", synth["mix"], RATE)
+    vox_path = audio.write(tmp_path / "vocals.wav", grafted_v, RATE)
+    back_path = audio.write(tmp_path / "backing.wav", synth["backing"], RATE)
+
+    # 1. analyze_paired with mix_path and start=4.0 shifts both top-level and nested standalone timestamps
+    r_pair = prov.analyze_paired(vox_path, back_path, mix_path=mix_path, start=4.0, duration=14.0)
+    doc_pair = _assert_valid_schema(r_pair)
+    for sub in doc_pair["measurements"]["standalone"].values():
+        assert sub["alignment"]["segments"][0]["start"] == pytest.approx(4.0, abs=0.05)
+        assert sub["sections"][0]["start"] == pytest.approx(4.0, abs=0.05)
+    nested_v_flagged = [s for s in doc_pair["measurements"]["standalone"]["vocals.wav"]["sections"]
+                        if s["verdict"] == "likely_separated"]
+    assert nested_v_flagged and any(9.0 <= s["start"] <= 11.5 and 12.5 <= s["end"] <= 15.0
+                                    for s in nested_v_flagged)
+
+    # 2. analyze_stem_file with reference_mix_path and start=4.0 shifts nested standalone timestamps too
+    stem_mp4 = _write_custom_stem_mp4(tmp_path, synth["mix"], [
+        ("Drums", "#009E73", synth["stems"]["Drums"]),
+        ("Bass", "#D55E00", synth["stems"]["Bass"]),
+        ("Other", "#CC79A7", synth["stems"]["Other"]),
+        ("Vocals", "#56B4E9", grafted_v),
+    ])
+    r_stem = prov.analyze_stem_file(stem_mp4, reference_mix_path=mix_path, start=4.0, duration=14.0)
+    doc_stem = _assert_valid_schema(r_stem)
+    assert doc_stem["measurements"]["standalone"] is not None
+    top_v_flagged = [s for s in doc_stem["sections"] if s.get("stem") == "Vocals"]
+    nested_stem_v = [s for s in doc_stem["measurements"]["standalone"]["Vocals"]["sections"]
+                     if s["verdict"] == "likely_separated"]
+    assert top_v_flagged and nested_stem_v
+    assert top_v_flagged[0]["start"] == pytest.approx(nested_stem_v[0]["start"], abs=0.01)
+    assert top_v_flagged[0]["end"] == pytest.approx(nested_stem_v[0]["end"], abs=0.01)
+    assert 9.0 <= nested_stem_v[0]["start"] <= 11.5
+    assert doc_stem["measurements"]["standalone"]["Vocals"]["alignment"]["segments"][0]["start"] == pytest.approx(4.0, abs=0.05)
+
+
+def test_sub_threshold_trimmed_span_never_emits_likely_separated():
+    # Mirror Official/Niggas In Paris open-mic bleed burst: a 1.8 s (36-frame) burst with
+    # uneven weights (n_eff ~ 11.0 < SECTION_MIN_NEFF=12.0) flanked by clean frames whose
+    # 2.5 s (50-frame) sliding window borrows clean frames to cross n_eff >= 12 and pa >= 0.30.
+    n_frames = 200  # 10 s at 50 ms hop
+    den = np.full(n_frames, 1.0, dtype=np.float64)
+    num = np.zeros(n_frames, dtype=np.float64)
+    # 36-frame (1.8 s) burst at frames 80..116: peaky weights give trimmed n_eff < 12,
+    # while a 50-frame window [73..123] gets n_eff > 15 and pa > 0.50.
+    den[80:116] = 0.5
+    den[92:102] = 3.5
+    num[80:116] = 0.75 * den[80:116]
+
+    seg_data = {
+        "seg_start": 0.0,
+        "seg_end": n_frames * prov.FRAME_STEP_SECONDS,
+        "num_wk_t": num,
+        "den_wk_t": den,
+        "num_side_t": np.zeros(n_frames),
+        "den_side_t": np.zeros(n_frames),
+        "num_leak_t": 0.3 * num,
+        "den_leak_t": den,
+        "num_4b_t": num,
+        "den_4b_t": den,
+    }
+    sections = prov._localize_standalone_sections(seg_data, side_valid=False)
+    flagged = [s for s in sections if s["verdict"] == "likely_separated"]
+    assert not flagged
+
+    # Same sub-threshold burst in _localize_pair_sections must also be rejected
+    pair_metrics = {
+        "num_t": num, "den_t": den,
+        "num_side_t": np.zeros(n_frames), "den_side_t": np.zeros(n_frames),
+        "side_valid": False,
+    }
+    pair_sections = prov._localize_pair_sections(pair_metrics, n_frames * prov.FRAME_STEP_SECONDS)
+    assert not pair_sections
+
+
+def test_backing_only_split_checks_standalone_vocal_before_classifying(synth):
+    # Backing D/B/O separated from backing (zero phase link to vocals), plus a vocal
+    # separated from the mix in an independent run (1 ms offset from backing split so
+    # D/V, B/V, O/V and two_part stay near 0, while standalone[Vocals] vs reference_mix
+    # fires likely_separated — the RF AC IN with separated acapella failure mode).
+    backing_sep = _oracle_separate({
+        "Drums": synth["stems"]["Drums"],
+        "Bass": synth["stems"]["Bass"],
+        "Other": synth["stems"]["Other"],
+    })
+    sep_vocal_other_run = align.place(synth["sep_vocals"], -16, len(synth["sep_vocals"]))
+
+    rf_ac_in_bad_vox = {**backing_sep, "Vocals": sep_vocal_other_run}
+    r_full = prov.detect_stem_set(rf_ac_in_bad_vox, RATE, reference_mix=synth["mix"])
+    _assert_valid_schema(r_full)
+    assert r_full.verdict == "likely_separated"
+    assert "full_stem_separation" in r_full.reason_codes
+    assert "backing_only_separated" not in r_full.reason_codes
+    assert "confirmed_by_standalone" in r_full.reason_codes
+
+    # Control: same backing-only split with genuine real vocals stays backing_only_separated
+    rf_ac_in_real_vox = {**backing_sep, "Vocals": synth["vocals"]}
+    r_back = prov.detect_stem_set(rf_ac_in_real_vox, RATE, reference_mix=synth["mix"])
+    _assert_valid_schema(r_back)
+    assert r_back.verdict == "likely_separated"
+    assert "backing_only_separated" in r_back.reason_codes
+
 

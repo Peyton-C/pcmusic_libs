@@ -589,56 +589,46 @@ def _refine_flagged_span(
     *,
     signed: bool,
     edge_threshold: float,
-    keep_threshold: float,
-    min_neff: float,
 ) -> tuple[int, int]:
-    """Trim clean leading/trailing margins off a flagged window union `[i0, i1)` so section
-    boundaries hug the actual graft without ever dropping support below `min_neff`.
+    """Locate the tightest elevated core `[r0, r1)` inside a flagged window union `[i0, i1)`
+    using Kadane's maximum-sum subarray on `excess[t] = sgn * num_t[t] - edge_threshold * den_t[t]`.
+
+    Clean frames (`pa < edge_threshold`) carry negative excess and are excluded even past
+    isolated noise blips, so sub-threshold bursts cannot borrow adjacent clean frames to
+    pad duration or N_eff. Callers enforce `SECTION_MIN_NEFF` and `MIN_DETECTABLE_GRAFT_SECONDS`.
     """
-    edge_win = 10  # 0.50 s local edge smoother avoids stopping on a brief quiet noise frame
-    lo, hi = i0, i1
-    span_mean_w = float(den_t[i0:i1].mean()) if i1 > i0 else 0.0
-    edge_w_floor = max(MIN_WEAK_WEIGHT, 0.05 * edge_win * span_mean_w)
+    if i1 <= i0:
+        return i0, i1
+    sgn = 1.0 if signed or float(num_t[i0:i1].sum()) >= 0.0 else -1.0
+    excess = sgn * num_t[i0:i1] - edge_threshold * den_t[i0:i1]
 
-    def _local_score(start: int, stop: int) -> float | None:
-        w = float(den_t[start:stop].sum())
-        if w <= edge_w_floor:
-            return None
-        val = float(num_t[start:stop].sum()) / w
-        return val if signed else abs(val)
-
-    # The contributing sliding windows already satisfied `min_neff`; while trimming clean
-    # margins (which can include a vocal pause inside a short graft), keep a lower floor
-    # so clean non-graft audio is never retained just to pad N_eff.
-    trim_neff_floor = min(min_neff, 6.0)
-
-    def _span_valid(a: int, b: int) -> bool:
-        if b - a < edge_win:
-            return False
-        sc, neff = _pool_frames(num_t[a:b], den_t[a:b])
-        if sc is None or neff < trim_neff_floor:
-            return False
-        val = sc if signed else abs(sc)
-        return val >= keep_threshold
-
-    while hi - lo > edge_win:
-        ls = _local_score(lo, min(hi, lo + edge_win))
-        if ls is not None and ls >= edge_threshold:
-            break
-        if _span_valid(lo + 1, hi):
-            lo += 1
+    best_sum = -math.inf
+    best_lo = 0
+    best_hi = 0
+    cur_sum = 0.0
+    cur_lo = 0
+    for idx, val in enumerate(excess):
+        v = float(val)
+        if cur_sum <= 0.0:
+            cur_sum = v
+            cur_lo = idx
         else:
-            break
+            cur_sum += v
+        if cur_sum > best_sum:
+            best_sum = cur_sum
+            best_lo = cur_lo
+            best_hi = idx + 1
 
-    while hi - lo > edge_win:
-        ls = _local_score(max(lo, hi - edge_win), hi)
-        if ls is not None and ls >= edge_threshold:
-            break
-        if _span_valid(lo, hi - 1):
-            hi -= 1
-        else:
-            break
+    if best_sum <= 0.0 or best_hi <= best_lo:
+        return i0, i0
 
+    lo, hi = i0 + best_lo, i0 + best_hi
+    span_mean_w = float(den_t[lo:hi].mean()) if hi > lo else 0.0
+    frame_w_floor = max(MIN_WEAK_WEIGHT, 0.02 * span_mean_w)
+    while hi - lo > 1 and float(den_t[lo]) <= frame_w_floor:
+        lo += 1
+    while hi - lo > 1 and float(den_t[hi - 1]) <= frame_w_floor:
+        hi -= 1
     return lo, hi
 
 
@@ -647,8 +637,9 @@ def _localize_standalone_sections(seg_data: dict, *, side_valid: bool) -> list[d
     segment to localize short grafts and separated passages without refitting H(f).
 
     Contiguous runs of flagged sliding windows cover the union of their contributing
-    frames (so short 2-3 s grafts are never discarded by center-only re-pooling) and then
-    trim clean leading/trailing margins for tighter timestamps.
+    frames and trim clean leading/trailing margins; only trimmed spans meeting both
+    `MIN_DETECTABLE_GRAFT_SECONDS` and `_classify_standalone_window(...) == 'likely_separated'`
+    (including `SECTION_MIN_NEFF`) are emitted as separated sections.
     """
     num_wk = seg_data["num_wk_t"]
     den_wk = seg_data["den_wk_t"]
@@ -660,8 +651,9 @@ def _localize_standalone_sections(seg_data: dict, *, side_valid: bool) -> list[d
     den_4b = seg_data["den_4b_t"]
     n_frames = len(den_wk)
     win = max(4, int(round(SECTION_WINDOW_SECONDS / FRAME_STEP_SECONDS)))
+    min_graft_frames = max(4, int(round(MIN_DETECTABLE_GRAFT_SECONDS / FRAME_STEP_SECONDS)))
 
-    def _make_section(i0: int, i1: int, *, force_separated: bool = False) -> dict:
+    def _make_section(i0: int, i1: int, *, allow_separated: bool = False) -> dict:
         sl = slice(i0, i1)
         t_start = seg_data["seg_start"] if i0 == 0 else seg_data["seg_start"] + i0 * FRAME_STEP_SECONDS
         t_end = seg_data["seg_end"] if i1 == n_frames else seg_data["seg_start"] + i1 * FRAME_STEP_SECONDS
@@ -672,11 +664,9 @@ def _localize_standalone_sections(seg_data: dict, *, side_valid: bool) -> list[d
         verdict, codes = _classify_standalone_window(
             score, n_eff, side_score, side_neff, leak_score, mb_score, side_valid=side_valid,
         )
-        if force_separated and verdict != "likely_separated":
-            verdict = "likely_separated"
-            codes = ["weak_bin_phase_agreement", "stereo_side_phase_agreement"] if (
-                side_valid and side_score is not None and side_score >= STANDALONE_SIDE_SEP_MIN
-            ) else ["weak_bin_phase_agreement"]
+        if verdict == "likely_separated" and (not allow_separated or (i1 - i0) < min_graft_frames):
+            verdict = "inconclusive"
+            codes = ["insufficient_support"]
         return {
             "_i0": i0,
             "_i1": i1,
@@ -691,7 +681,7 @@ def _localize_standalone_sections(seg_data: dict, *, side_valid: bool) -> list[d
         }
 
     if n_frames < win:
-        sec = _make_section(0, n_frames)
+        sec = _make_section(0, n_frames, allow_separated=True)
         sec.pop("_i0", None)
         sec.pop("_i1", None)
         return [sec]
@@ -714,29 +704,29 @@ def _localize_standalone_sections(seg_data: dict, *, side_valid: bool) -> list[d
         )
         win_labels.append(label)
 
-    # Extract confirmed separated window runs using union of contributing frames, then
-    # trim clean margins. This preserves 2-3 s grafts that previously vanished under
-    # center-only re-pooling.
-    sep_spans: list[tuple[int, int]] = []
-    i = 0
-    while i < n_win:
+    # Merge overlapping flagged sliding windows into contiguous unions first, then locate
+    # the elevated core with Kadane's algorithm. Reject refined spans below
+    # MIN_DETECTABLE_GRAFT_SECONDS or failing _classify_standalone_window (incl. SECTION_MIN_NEFF).
+    raw_unions: list[tuple[int, int]] = []
+    for i in range(n_win):
         if win_labels[i] != "likely_separated":
-            i += 1
             continue
-        j = i
-        while j + 1 < n_win and win_labels[j + 1] == "likely_separated":
-            j += 1
-        u0, u1 = i, min(n_frames, j + win)
-        r0, r1 = _refine_flagged_span(
-            u0, u1, num_wk, den_wk,
-            signed=True, edge_threshold=0.25,
-            keep_threshold=STANDALONE_SEP_MIN, min_neff=SECTION_MIN_NEFF,
-        )
-        if sep_spans and r0 <= sep_spans[-1][1]:
-            sep_spans[-1] = (sep_spans[-1][0], max(sep_spans[-1][1], r1))
+        u0, u1 = i, min(n_frames, i + win)
+        if raw_unions and u0 <= raw_unions[-1][1]:
+            raw_unions[-1] = (raw_unions[-1][0], max(raw_unions[-1][1], u1))
         else:
-            sep_spans.append((r0, r1))
-        i = j + 1
+            raw_unions.append((u0, u1))
+
+    sep_spans: list[tuple[int, int]] = []
+    for u0, u1 in raw_unions:
+        r0, r1 = _refine_flagged_span(
+            u0, u1, num_wk, den_wk, signed=True, edge_threshold=0.25,
+        )
+        if (r1 - r0) >= min_graft_frames and _make_section(r0, r1, allow_separated=True)["verdict"] == "likely_separated":
+            if sep_spans and r0 <= sep_spans[-1][1]:
+                sep_spans[-1] = (sep_spans[-1][0], max(sep_spans[-1][1], r1))
+            else:
+                sep_spans.append((r0, r1))
 
     # Assign non-separated frames from window center labels, then overlay confirmed separated spans
     half = win // 2
@@ -756,8 +746,8 @@ def _localize_standalone_sections(seg_data: dict, *, side_valid: bool) -> list[d
     for idx in range(1, n_frames + 1):
         if idx < n_frames and frame_labels[idx] == frame_labels[run_start]:
             continue
-        is_sep = frame_labels[run_start] == "likely_separated"
-        sections.append(_make_section(run_start, idx, force_separated=is_sep))
+        allow_sep = frame_labels[run_start] == "likely_separated"
+        sections.append(_make_section(run_start, idx, allow_separated=allow_sep))
         run_start = idx
 
     # Absorb brief (< 0.5 s) low-support transition slivers sitting between identical
@@ -768,9 +758,9 @@ def _localize_standalone_sections(seg_data: dict, *, side_valid: bool) -> list[d
         idx_s = 0
         while idx_s < len(sections):
             if idx_s + 1 < len(sections) and sections[idx_s]["verdict"] == sections[idx_s + 1]["verdict"]:
-                both_sep = sections[idx_s]["verdict"] == "likely_separated"
+                allow_sep = sections[idx_s]["verdict"] == "likely_separated"
                 sections[idx_s] = _make_section(
-                    sections[idx_s]["_i0"], sections[idx_s + 1]["_i1"], force_separated=both_sep,
+                    sections[idx_s]["_i0"], sections[idx_s + 1]["_i1"], allow_separated=allow_sep,
                 )
                 del sections[idx_s + 1]
                 changed = True
@@ -780,9 +770,9 @@ def _localize_standalone_sections(seg_data: dict, *, side_valid: bool) -> list[d
                     and "insufficient_support" in sections[idx_s]["reason_codes"]
                     and (sections[idx_s]["_i1"] - sections[idx_s]["_i0"]) * FRAME_STEP_SECONDS < 0.5
                     and sections[idx_s - 1]["verdict"] == sections[idx_s + 1]["verdict"]):
-                both_sep = sections[idx_s - 1]["verdict"] == "likely_separated"
+                allow_sep = sections[idx_s - 1]["verdict"] == "likely_separated"
                 sections[idx_s - 1] = _make_section(
-                    sections[idx_s - 1]["_i0"], sections[idx_s + 1]["_i1"], force_separated=both_sep,
+                    sections[idx_s - 1]["_i0"], sections[idx_s + 1]["_i1"], allow_separated=allow_sep,
                 )
                 del sections[idx_s:idx_s + 2]
                 changed = True
@@ -1501,29 +1491,31 @@ def _localize_pair_sections(
     flagged = [math.isfinite(sc[i]) and neff[i] >= SECTION_MIN_NEFF and abs(sc[i]) >= shared_threshold
                for i in range(n_win)]
 
-    spans: list[tuple[int, int]] = []
-    i = 0
-    while i < n_win:
+    raw_unions: list[tuple[int, int]] = []
+    for i in range(n_win):
         if not flagged[i]:
-            i += 1
             continue
-        j = i
-        while j + 1 < n_win and flagged[j + 1]:
-            j += 1
-        u0, u1 = i, min(n_frames, j + win)
+        u0, u1 = i, min(n_frames, i + win)
+        if raw_unions and u0 <= raw_unions[-1][1]:
+            raw_unions[-1] = (raw_unions[-1][0], max(raw_unions[-1][1], u1))
+        else:
+            raw_unions.append((u0, u1))
+
+    spans: list[tuple[int, int]] = []
+    for u0, u1 in raw_unions:
         r0, r1 = _refine_flagged_span(
-            u0, u1, num_t, den_t,
-            signed=False, edge_threshold=0.18,
-            keep_threshold=shared_threshold, min_neff=SECTION_MIN_NEFF,
+            u0, u1, num_t, den_t, signed=False, edge_threshold=0.18,
         )
         if spans and r0 <= spans[-1][1]:
             spans[-1] = (spans[-1][0], max(spans[-1][1], r1))
         else:
             spans.append((r0, r1))
-        i = j + 1
 
+    min_graft_frames = max(4, int(round(MIN_DETECTABLE_GRAFT_SECONDS / FRAME_STEP_SECONDS)))
     sections: list[dict] = []
     for r0, r1 in spans:
+        if (r1 - r0) < min_graft_frames:
+            continue
         sl = slice(r0, r1)
         score, n_eff_span = _pool_frames(num_t[sl], den_t[sl])
         if score is None or n_eff_span < SECTION_MIN_NEFF or abs(score) < shared_threshold:
@@ -1982,6 +1974,7 @@ def detect_stem_set(
     # Independent standalone checks against external reference_mix (or non-synthesized stream 0)
     standalone_out: dict[str, dict] | None = None
     standalone_votes: list[ProvenanceResult] = []
+    standalone_by_name: dict[str, ProvenanceResult] = {}
     ext_mix = _to_16k(reference_mix, rate, "reference_mix") if reference_mix is not None else None
     check_mix = (ext_mix if ext_mix is not None
                  else (_to_16k(stream0_mix, rate, "stream0_mix")
@@ -1993,6 +1986,7 @@ def detect_stem_set(
         res_v = detect_standalone(stems_16k[v_slot], check_mix, RATE, candidate_name=v_slot, reference_info=ref_meta)
         res_b = detect_standalone(backing_sum, check_mix, RATE, candidate_name="backing_sum", reference_info=ref_meta)
         standalone_votes = [res_v, res_b]
+        standalone_by_name = {v_slot: res_v, "backing_sum": res_b}
         standalone_out = {v_slot: res_v.to_dict(), "backing_sum": res_b.to_dict()}
         # Propagate localized separated sections found by standalone checks
         for name_s, res_s in ((v_slot, res_v), ("backing_sum", res_b)):
@@ -2067,18 +2061,26 @@ def detect_stem_set(
 
     # Separate backing-only splits (e.g. Get Busy / RF AC IN) from full separations,
     # requiring time-varying mask evidence (pairwise L(f) re-score) so static shared dry
-    # buses / bus folds / common sends do not trigger likely_separated.
+    # buses / bus folds / common sends do not trigger likely_separated. Check standalone
+    # vocal results as well so an RF AC IN file with a separated acapella from another
+    # run (zero D/V, B/V, O/V but separated standalone vocal) is classified as full.
     if len(pos_sep) >= 2:
+        any_sa_sep = any(r.verdict == "likely_separated" for r in standalone_votes)
         if len(vocal_slots) == 1:
             v_slot = vocal_slots[0]
             vocal_sep = [p for p in pos_sep if v_slot in (p[1], p[2])]
             backing_sep = [p for p in pos_sep if v_slot not in (p[1], p[2])]
-            if backing_sep and not vocal_sep and (two_part is None or two_part["pa"] is None or abs(two_part["pa"]) < 0.15):
+            vocal_sa_sep = (v_slot in standalone_by_name
+                            and standalone_by_name[v_slot].verdict == "likely_separated")
+            if (backing_sep and not vocal_sep and not vocal_sa_sep
+                    and (two_part is None or two_part["pa"] is None or abs(two_part["pa"]) < 0.15)):
                 reasons.insert(0, "backing_only_separated")
             else:
                 reasons.insert(0, "full_stem_separation")
         else:
             reasons.insert(0, "multi_pair_phase_agreement")
+        if any_sa_sep and "confirmed_by_standalone" not in reasons:
+            reasons.append("confirmed_by_standalone")
         if all(m["pa"] >= 0.45 and m["side_valid"] and m["pa_side"] is not None and abs(m["pa_side"]) < 0.12
                for _, _, _, m in pos_sep):
             reasons.append("mid_side_or_mono_split")
@@ -2243,30 +2245,51 @@ def _slice_excerpt(sig: np.ndarray, rate: int, start: float | None, duration: fl
     return sig[s:e]
 
 
-def _shift_timestamps(result: ProvenanceResult, offset_seconds: float) -> ProvenanceResult:
-    """Shift reported alignment and section timestamps into the source file's timeline."""
-    if not offset_seconds:
-        return result
-    for sec in result.sections:
+def _shift_sections(sections: list[dict] | None, offset_seconds: float) -> None:
+    if not isinstance(sections, list):
+        return
+    for sec in sections:
+        if not isinstance(sec, dict):
+            continue
         if sec.get("start") is not None:
             sec["start"] = _clean_float(sec["start"] + offset_seconds, 3)
         if sec.get("end") is not None:
             sec["end"] = _clean_float(sec["end"] + offset_seconds, 3)
-    if isinstance(result.alignment, dict):
-        if "segments" in result.alignment:
-            for seg in result.alignment["segments"]:
-                if seg.get("start") is not None:
-                    seg["start"] = _clean_float(seg["start"] + offset_seconds, 4)
-                if seg.get("end") is not None:
-                    seg["end"] = _clean_float(seg["end"] + offset_seconds, 4)
-        else:
-            for sub in result.alignment.values():
-                if isinstance(sub, dict) and "segments" in sub:
-                    for seg in sub["segments"]:
-                        if seg.get("start") is not None:
-                            seg["start"] = _clean_float(seg["start"] + offset_seconds, 4)
-                        if seg.get("end") is not None:
-                            seg["end"] = _clean_float(seg["end"] + offset_seconds, 4)
+
+
+def _shift_alignment(alignment: dict | None, offset_seconds: float) -> None:
+    if not isinstance(alignment, dict):
+        return
+    if "segments" in alignment:
+        for seg in alignment["segments"]:
+            if seg.get("start") is not None:
+                seg["start"] = _clean_float(seg["start"] + offset_seconds, 4)
+            if seg.get("end") is not None:
+                seg["end"] = _clean_float(seg["end"] + offset_seconds, 4)
+    else:
+        for sub in alignment.values():
+            if isinstance(sub, dict) and "segments" in sub:
+                for seg in sub["segments"]:
+                    if seg.get("start") is not None:
+                        seg["start"] = _clean_float(seg["start"] + offset_seconds, 4)
+                    if seg.get("end") is not None:
+                        seg["end"] = _clean_float(seg["end"] + offset_seconds, 4)
+
+
+def _shift_timestamps(result: ProvenanceResult, offset_seconds: float) -> ProvenanceResult:
+    """Shift reported alignment and section timestamps into the source file's timeline,
+    including nested standalone sub-reports stored in `measurements['standalone']`.
+    """
+    if not offset_seconds:
+        return result
+    _shift_sections(result.sections, offset_seconds)
+    _shift_alignment(result.alignment, offset_seconds)
+    nested = result.measurements.get("standalone") if isinstance(result.measurements, dict) else None
+    if isinstance(nested, dict):
+        for sub in nested.values():
+            if isinstance(sub, dict):
+                _shift_sections(sub.get("sections"), offset_seconds)
+                _shift_alignment(sub.get("alignment"), offset_seconds)
     return result
 
 
