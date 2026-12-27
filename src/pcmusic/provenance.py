@@ -98,6 +98,7 @@ PAIRED_MUXED_SHARED_MIN = 0.22
 
 # Four-part / multi-stem pair matrix thresholds
 PAIR_REAL_MAX = 0.12
+PAIR_STATIC_BLEED_MIN = 0.20
 PAIR_SEP_MIN = 0.25
 PAIR_SIDE_ASSIST_MONO_MIN = 0.20
 PAIR_SIDE_ASSIST_MIN = 0.25
@@ -1243,6 +1244,33 @@ def detect_standalone(
     )
 
 
+def _pair_leak_rescore(Am: np.ndarray, Bm: np.ndarray, *, sign: float = 1.0) -> float | None:
+    """Two-way 9-bin smooth static-leak L(f) re-score on aligned STFTs in the main band.
+
+    A shared dry bus copy (e.g. Other += c * Drums) or static acoustic mic bleed collapses
+    near zero after subtracting smooth9 L(f), whereas a time-varying neural separation mask
+    keeps directional agreement (`sign * score`) in at least one direction.
+    """
+    if len(Am) < 2 or len(Bm) < 2:
+        return None
+    mag_b2 = (np.abs(Bm) ** 2).sum(axis=0)
+    eps_b = 1e-12 * float(np.median(mag_b2[_MAIN_MASK])) + 1e-24
+    L_ab = _smooth9((Am * Bm.conj()).sum(axis=0)) / (_smooth9(mag_b2) + eps_b)
+    na1, wa1 = _phase_agreement_terms((Am - L_ab[None, :] * Bm)[:, _MAIN_MASK], Bm[:, _MAIN_MASK])
+    sc1, _ = _pool_frames(na1.sum(axis=1), wa1.sum(axis=1))
+
+    mag_a2 = (np.abs(Am) ** 2).sum(axis=0)
+    eps_a = 1e-12 * float(np.median(mag_a2[_MAIN_MASK])) + 1e-24
+    L_ba = _smooth9((Bm * Am.conj()).sum(axis=0)) / (_smooth9(mag_a2) + eps_a)
+    na2, wa2 = _phase_agreement_terms(Am[:, _MAIN_MASK], (Bm - L_ba[None, :] * Am)[:, _MAIN_MASK])
+    sc2, _ = _pool_frames(na2.sum(axis=1), wa2.sum(axis=1))
+
+    cands = [v for v in (sc1, sc2) if v is not None]
+    if not cands:
+        return None
+    return max(cands) if sign >= 0.0 else min(cands)
+
+
 def _pair_metrics(A: np.ndarray, B: np.ndarray) -> dict:
     """Direct signed phase agreement between two time-aligned stems on mono, side, and <400 Hz,
     plus a pairwise static-leak L(f) re-score to distinguish shared dry buses from neural masks.
@@ -1293,35 +1321,31 @@ def _pair_metrics(A: np.ndarray, B: np.ndarray) -> dict:
            if max_em > abs_floor else np.zeros(n_frames, dtype=bool))
     active_seconds = float(act.sum()) * FRAME_STEP_SECONDS
 
+    # Exact Parseval energy for MIN_SIGNAL_RMS (-80 dBFS) on a 1,600-sample Hann STFT:
+    # sum(|X[k]|^2) ≈ (3/16) * N_FFT^2 * rms^2. Zero out frames where either stem sits at
+    # the codec/digital silence floor so silent rests (Lover Girl 0:51-0:54 at -103 dB,
+    # Back to Black 0:00-0:15 at -95 dB) cannot be normalized by 2.5 s sliding windows.
+    frame_e_floor = (3.0 / 16.0) * (N_FFT ** 2) * (MIN_SIGNAL_RMS ** 2)
+    frame_active = (ea >= frame_e_floor) & (eb >= frame_e_floor)
+
     num_all, w_all = _phase_agreement_terms(Am, Bm)
-    num_t = num_all[:, _MAIN_MASK].sum(axis=1)
-    den_t = w_all[:, _MAIN_MASK].sum(axis=1)
+    num_t = np.where(frame_active, num_all[:, _MAIN_MASK].sum(axis=1), 0.0)
+    den_t = np.where(frame_active, w_all[:, _MAIN_MASK].sum(axis=1), 0.0)
     num_low_t = num_all[:, _LOW_MASK].sum(axis=1)
     den_low_t = w_all[:, _LOW_MASK].sum(axis=1)
 
     raw_pa, n_eff = _pool_frames(num_t, den_t)
     pa_low, _ = _pool_frames(num_low_t, den_low_t)
 
+    Am_active = Am * frame_active[:, None]
+    Bm_active = Bm * frame_active[:, None]
+
     # Pairwise static-leak L(f) re-score: a shared dry bus copy (e.g. Other += c * Drums)
     # or common static send collapses to ~0 after subtracting smooth9 L(f), whereas a
     # time-varying neural separation mask stays positive in at least one direction.
     pa_leak_rescored = None
     if raw_pa is not None and n_eff >= MIN_PAIR_NEFF and active_seconds >= MIN_ACTIVE_SECONDS:
-        mag_b2 = (np.abs(Bm) ** 2).sum(axis=0)
-        eps_b = 1e-12 * float(np.median(mag_b2[_MAIN_MASK])) + 1e-24
-        L_ab = _smooth9((Am * Bm.conj()).sum(axis=0)) / (_smooth9(mag_b2) + eps_b)
-        na1, wa1 = _phase_agreement_terms((Am - L_ab[None, :] * Bm)[:, _MAIN_MASK], Bm[:, _MAIN_MASK])
-        sc1, _ = _pool_frames(na1.sum(axis=1), wa1.sum(axis=1))
-
-        mag_a2 = (np.abs(Am) ** 2).sum(axis=0)
-        eps_a = 1e-12 * float(np.median(mag_a2[_MAIN_MASK])) + 1e-24
-        L_ba = _smooth9((Bm * Am.conj()).sum(axis=0)) / (_smooth9(mag_a2) + eps_a)
-        na2, wa2 = _phase_agreement_terms(Am[:, _MAIN_MASK], (Bm - L_ba[None, :] * Am)[:, _MAIN_MASK])
-        sc2, _ = _pool_frames(na2.sum(axis=1), wa2.sum(axis=1))
-
-        cands = [v for v in (sc1, sc2) if v is not None]
-        if cands:
-            pa_leak_rescored = max(cands)
+        pa_leak_rescored = _pair_leak_rescore(Am_active, Bm_active, sign=1.0)
 
     num_side_t = np.zeros(n_frames, dtype=np.float64)
     den_side_t = np.zeros(n_frames, dtype=np.float64)
@@ -1336,8 +1360,8 @@ def _pair_metrics(A: np.ndarray, B: np.ndarray) -> dict:
                 and a_s_e / a_m_e >= MIN_SIDE_ENERGY_RATIO
                 and b_s_e / b_m_e >= MIN_SIDE_ENERGY_RATIO):
             ns_all, ws_all = _phase_agreement_terms(As[:, _MAIN_MASK], Bs[:, _MAIN_MASK])
-            num_side_t = ns_all.sum(axis=1)
-            den_side_t = ws_all.sum(axis=1)
+            num_side_t = np.where(frame_active, ns_all.sum(axis=1), 0.0)
+            den_side_t = np.where(frame_active, ws_all.sum(axis=1), 0.0)
             raw_side, side_neff_val = _pool_frames(num_side_t, den_side_t)
             n_eff_side = side_neff_val if side_neff_val > 0 else None
             if raw_side is not None and side_neff_val >= MIN_PAIR_NEFF and active_seconds >= MIN_ACTIVE_SECONDS:
@@ -1361,6 +1385,8 @@ def _pair_metrics(A: np.ndarray, B: np.ndarray) -> dict:
         "den_t": den_t,
         "num_side_t": num_side_t,
         "den_side_t": den_side_t,
+        "_Am": Am_active,
+        "_Bm": Bm_active,
     }
 
 
@@ -1512,6 +1538,8 @@ def _localize_pair_sections(
             spans.append((r0, r1))
 
     min_graft_frames = max(4, int(round(MIN_DETECTABLE_GRAFT_SECONDS / FRAME_STEP_SECONDS)))
+    Am = metrics.get("_Am")
+    Bm = metrics.get("_Bm")
     sections: list[dict] = []
     for r0, r1 in spans:
         if (r1 - r0) < min_graft_frames:
@@ -1520,6 +1548,14 @@ def _localize_pair_sections(
         score, n_eff_span = _pool_frames(num_t[sl], den_t[sl])
         if score is None or n_eff_span < SECTION_MIN_NEFF or abs(score) < shared_threshold:
             continue
+        # Gate localized pair spans with local static-leak L(f) so brief live-room mic bleed
+        # (Back to Black 0:23.8-0:26.0, (Don't Fear) The Reaper 1:11.7-1:14.0, Free Bird
+        # 0:22.1-0:36.3) collapses below PAIR_LEAK_RESCORE_MIN while 2+ s grafts survive.
+        if Am is not None and Bm is not None:
+            sgn = 1.0 if score >= 0.0 else -1.0
+            span_leak = _pair_leak_rescore(Am[sl], Bm[sl], sign=sgn)
+            if span_leak is None or (sgn * span_leak) < PAIR_LEAK_RESCORE_MIN:
+                continue
         s_score, s_neff_span = _pool_frames(num_s[sl], den_s[sl]) if side_valid else (None, 0.0)
         t_start = 0.0 if r0 == 0 else r0 * FRAME_STEP_SECONDS
         t_end = duration if r1 == n_frames else r1 * FRAME_STEP_SECONDS
@@ -2053,6 +2089,12 @@ def detect_stem_set(
     pos_elevated = [(key, na, nb, m) for key, na, nb, m in measured if _pair_is_pos_elevated(m)]
     pos_sep = [p for p in pos_elevated if _pair_passes_deleak(p[3])]
     pos_static = [p for p in pos_elevated if not _pair_passes_deleak(p[3])]
+    borderline_static = [
+        (key, na, nb, m) for key, na, nb, m in measured
+        if not _pair_is_pos_elevated(m)
+        and m["pa"] is not None and m["pa"] >= PAIR_STATIC_BLEED_MIN
+        and not _pair_passes_deleak(m)
+    ]
     inv_sep = [(key, na, nb, m) for key, na, nb, m in measured if _pair_is_inv_sep(m)]
 
     reasons: list[str] = []
@@ -2063,7 +2105,9 @@ def detect_stem_set(
     # requiring time-varying mask evidence (pairwise L(f) re-score) so static shared dry
     # buses / bus folds / common sends do not trigger likely_separated. Check standalone
     # vocal results as well so an RF AC IN file with a separated acapella from another
-    # run (zero D/V, B/V, O/V but separated standalone vocal) is classified as full.
+    # run (zero D/V, B/V, O/V but separated standalone vocal) is classified as full, and
+    # require an active measured vocal stem so silent-vocal instrumentals (Cliffs of Dover)
+    # report full_stem_separation rather than backing_only_separated.
     if len(pos_sep) >= 2:
         any_sa_sep = any(r.verdict == "likely_separated" for r in standalone_votes)
         if len(vocal_slots) == 1:
@@ -2072,8 +2116,13 @@ def detect_stem_set(
             backing_sep = [p for p in pos_sep if v_slot not in (p[1], p[2])]
             vocal_sa_sep = (v_slot in standalone_by_name
                             and standalone_by_name[v_slot].verdict == "likely_separated")
-            if (backing_sep and not vocal_sep and not vocal_sa_sep
-                    and (two_part is None or two_part["pa"] is None or abs(two_part["pa"]) < 0.15)):
+            vocal_independent = (
+                v_slot in active_stems
+                and two_part is not None
+                and two_part["pa"] is not None
+                and abs(two_part["pa"]) < 0.15
+            )
+            if backing_sep and not vocal_sep and not vocal_sa_sep and vocal_independent:
                 reasons.insert(0, "backing_only_separated")
             else:
                 reasons.insert(0, "full_stem_separation")
@@ -2146,6 +2195,23 @@ def detect_stem_set(
 
     if len(pos_sep) == 1 or len(inv_sep) == 1:
         reasons.insert(0, "single_pair_shared_audio")
+        return ProvenanceResult(
+            mode="stem_set",
+            verdict="inconclusive",
+            reason_codes=reasons,
+            role_mapping=role_mapping,
+            measurements=measurements,
+            confounders=confounders,
+            sections=sections,
+            alignment=None,
+            reference=reference_info,
+        )
+
+    if borderline_static:
+        # Borderline pair (0.20..0.25) collapsed under static-leak L(f): matches standalone's
+        # >= 0.20 static-bleed gate (e.g. Free Bird Drums/Bass room bleed at pa=+0.21, leak=+0.008).
+        confounders["shared_bus_or_bleed"] = True
+        reasons.insert(0, "shared_bus_or_bleed")
         return ProvenanceResult(
             mode="stem_set",
             verdict="inconclusive",

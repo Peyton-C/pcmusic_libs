@@ -908,3 +908,92 @@ def test_backing_only_split_checks_standalone_vocal_before_classifying(synth):
     assert "backing_only_separated" in r_back.reason_codes
 
 
+def test_silent_rest_noise_floor_never_flags_localized_shared_phase(synth):
+    # Mirror Lover Girl (0:51-0:54, Bass at -103 dB) and Back to Black (0:00-0:15, Bass/Vocals
+    # at -95 dB): correlated noise below MIN_SIGNAL_RMS (-80 dBFS) during a silent rest must
+    # not be normalized into a localized_shared_phase span.
+    rng = np.random.default_rng(401)
+    stems = {k: v.copy() for k, v in synth["stems"].items()}
+    s0, s1 = int(6.0 * RATE), int(10.0 * RATE)
+    shared_floor = rng.standard_normal((s1 - s0, 2)).astype(np.float32) * 1.5e-5  # ~-96 dBFS
+    stems["Bass"][s0:s1] = shared_floor
+    stems["Other"][s0:s1] = shared_floor * 5.0
+    r = prov.detect_stem_set(stems, RATE, stream0_mix=synth["mix"])
+    _assert_valid_schema(r)
+    assert r.verdict == "likely_real"
+    assert not r.sections
+
+
+@pytest.mark.parametrize("bleed_gain", [0.15, -0.15])
+def test_localized_static_bleed_burst_filtered_while_inverted_graft_survives(synth, bleed_gain):
+    # Mirror Back to Black (0:23.8-0:26.0) and (Don't Fear) The Reaper (1:11.7-1:14.0):
+    # a brief static acoustic bleed burst into a resting stem collapses under local L(f).
+    stems = {k: v.copy() for k, v in synth["stems"].items()}
+    s0, s1 = int(6.0 * RATE), int(9.0 * RATE)
+    stems["Bass"][s0:s1] = 0.02 * stems["Bass"][s0:s1] + bleed_gain * stems["Other"][s0:s1]
+    r_bleed = prov.detect_stem_set(stems, RATE)
+    _assert_valid_schema(r_bleed)
+    assert r_bleed.verdict == "likely_real"
+    assert not r_bleed.sections
+
+    # Control: a 3 s polarity-inverted oracle-separated graft still survives local L(f)
+    inv_graft = {k: v.copy() for k, v in synth["stems"].items()}
+    ov_sep = _oracle_separate({
+        "Other": synth["stems"]["Other"][s0:s1],
+        "Vocals": synth["stems"]["Vocals"][s0:s1],
+    })
+    inv_graft["Other"][s0:s1] = ov_sep["Other"]
+    inv_graft["Vocals"][s0:s1] = -ov_sep["Vocals"]
+    r_inv = prov.detect_stem_set(inv_graft, RATE)
+    _assert_valid_schema(r_inv)
+    assert r_inv.verdict == "inconclusive"
+    assert "localized_shared_phase" in r_inv.reason_codes
+    assert any(sec["pair"] == "Other / Vocals" and sec["pa"] < 0 for sec in r_inv.sections)
+
+
+def test_borderline_global_static_bleed_reports_shared_bus_not_borderline(synth):
+    # Mirror Free Bird (Drums/Bass pa=+0.211, leak=+0.008): mild static bleed in the
+    # 0.20..0.25 band reports shared_bus_or_bleed without emitting localized_shared_phase spans.
+    stems = {k: v.copy() for k, v in synth["stems"].items()}
+    # Tune static bleed so Drums/Bass lands in [0.20, 0.25) while collapsing under L(f)
+    stems["Bass"] = stems["Bass"] + 0.08 * stems["Drums"]
+    m = prov._pair_metrics(stems["Drums"], stems["Bass"])
+    # Adjust gain if synthetic ratio lands outside 0.20..0.25
+    lo, hi = 0.01, 0.40
+    for _ in range(12):
+        mid = 0.5 * (lo + hi)
+        m = prov._pair_metrics(synth["stems"]["Drums"], synth["stems"]["Bass"] + mid * synth["stems"]["Drums"])
+        if m["pa"] is not None and m["pa"] < 0.22:
+            lo = mid
+        else:
+            hi = mid
+    stems["Bass"] = synth["stems"]["Bass"] + 0.5 * (lo + hi) * synth["stems"]["Drums"]
+
+    r = prov.detect_stem_set(stems, RATE)
+    _assert_valid_schema(r)
+    db_pa = r.measurements["pairs"]["Drums / Bass"]["pa"]
+    assert 0.20 <= db_pa < prov.PAIR_SEP_MIN
+    assert r.verdict == "inconclusive"
+    assert "shared_bus_or_bleed" in r.reason_codes
+    assert "borderline_phase_agreement" not in r.reason_codes
+    assert r.confounders["shared_bus_or_bleed"] is True
+    assert not r.sections
+
+
+def test_silent_vocal_instrumental_separation_is_full_not_backing_only(synth):
+    # Mirror Cliffs of Dover: separated instrumental with a silent Vocals slot must emit
+    # full_stem_separation rather than backing_only_separated.
+    backing_sep = _oracle_separate({
+        "Drums": synth["stems"]["Drums"],
+        "Bass": synth["stems"]["Bass"],
+        "Other": synth["stems"]["Other"],
+    })
+    instrumental = {**backing_sep, "Vocals": np.zeros_like(synth["vocals"])}
+    r = prov.detect_stem_set(instrumental, RATE)
+    _assert_valid_schema(r)
+    assert r.verdict == "likely_separated"
+    assert "full_stem_separation" in r.reason_codes
+    assert "backing_only_separated" not in r.reason_codes
+
+
+
