@@ -29,6 +29,7 @@ pcmusic needs Python 3.11 or newer, numpy and SciPy. Reading and writing audio n
 | `pcmusic.mixchain` | The mashup mix chain: buses in, four stems out that sum to the mix. See [docs/mixchain.md](docs/mixchain.md) |
 | `pcmusic.master` | The master chain to a loudness target, and stems locked to the master. See [docs/master.md](docs/master.md) |
 | `pcmusic.qa` | Checks on a render: loudness, grid lock, weak joins, dead air, empty beds and listening chunks. See [docs/qa.md](docs/qa.md) |
+| `pcmusic.provenance` | Stem separation detection across standalone stems, loose or muxed pairs and `.stem.mp4` sets. See [docs/provenance.md](docs/provenance.md) |
 | `pcmusic.lyrics` | Timed lyrics in one model, from Apple's TTML and to each format they are stored in. See [docs/lyrics.md](docs/lyrics.md) |
 | `pcmusic.sections` | Section cues from the parts lyrics label, moved to bar lines. See [docs/sections.md](docs/sections.md) |
 | `pcmusic.catalog` | A stem collection's files grouped into songs, each song's copies ranked cleanest first. See [docs/catalog.md](docs/catalog.md) |
