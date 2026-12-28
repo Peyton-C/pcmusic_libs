@@ -32,6 +32,7 @@ pcmusic needs Python 3.11 or newer, numpy and SciPy. Reading and writing audio n
 | `pcmusic.provenance` | Stem separation detection across standalone stems, loose or muxed pairs and `.stem.mp4` sets. See [docs/provenance.md](docs/provenance.md) |
 | `pcmusic.lyrics` | Timed lyrics in one model, from Apple's TTML and to each format they are stored in. See [docs/lyrics.md](docs/lyrics.md) |
 | `pcmusic.sections` | Section cues from the parts lyrics label, moved to bar lines. See [docs/sections.md](docs/sections.md) |
+| `pcmusic.structure` | Audio-based song structure analysis from four stems with allin1 in plain PyTorch. Needs the `grid` extra. See [docs/structure.md](docs/structure.md) |
 | `pcmusic.catalog` | A stem collection's files grouped into songs, each song's copies ranked cleanest first. See [docs/catalog.md](docs/catalog.md) |
 | `pcmusic.pairs` | Pairs of songs whose keys and tempos fit, ranked, for mashups. See [docs/pairs.md](docs/pairs.md) |
 | `pcmusic.mp4tags` | The MP4 tags FFmpeg drops, BPM and key, and freeform tags such as Serato's. See [docs/mp4tags.md](docs/mp4tags.md) |
