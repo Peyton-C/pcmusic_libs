@@ -996,4 +996,67 @@ def test_silent_vocal_instrumental_separation_is_full_not_backing_only(synth):
     assert "backing_only_separated" not in r.reason_codes
 
 
+def test_quiet_bin_unweighted_catches_high_sdr_sparse_drums(synth):
+    # Mirror Stem Fission on Dancehall drums (Temperature, Whine Up, Bottom Bitch):
+    # loud time-frequency bins are recovered cleanly (real phase) while quieter weak bins
+    # carry time-varying soft-mask mixture phase, diluting quadratic pa_wk below 0.12.
+    drums = synth["stems"]["Drums"]
+    sep_drums = synth["sep_four"]["Drums"]
+    mix = synth["mix"]
+    n = len(drums)
+    hybrid = np.zeros_like(drums)
+    for ch in range(2):
+        _, _, D = stft(drums[:, ch], fs=RATE, nperseg=2048, noverlap=1536)
+        _, _, Ds = stft(sep_drums[:, ch], fs=RATE, nperseg=2048, noverlap=1536)
+        _, _, M = stft(mix[:, ch], fs=RATE, nperseg=2048, noverlap=1536)
+        ratio = np.abs(D) / (np.abs(M) + 1e-12)
+        out_spec = np.where(ratio >= 0.12, D, Ds)
+        _, rec = istft(out_spec, fs=RATE, nperseg=2048, noverlap=1536)
+        hybrid[:, ch] = rec[:n].astype(np.float32)
+
+    r = prov.detect_standalone(hybrid, mix, RATE, candidate_name="Drums")
+    doc = _assert_valid_schema(r)
+    assert doc["measurements"]["pa_wk"] <= prov.STANDALONE_REAL_MAX
+    assert doc["measurements"]["pa_wk_unw"] > prov.STANDALONE_UNW_REAL_MAX
+    assert doc["measurements"]["pa_wk_deleak_cos2"] > prov.STANDALONE_DELEAK_COS2_MIN
+    assert r.verdict != "likely_real"
+    assert "quiet_bin_phase_agreement" in r.reason_codes
+
+
+def test_pairwise_unweighted_recovers_high_sdr_stem_set(synth):
+    # Mirror Stem Fission Large / Atmos sets (Big Dawgs Large, Not Like Us AT):
+    # loud bins per stem are exact real (diluting quadratic pairwise pa below 0.25) while
+    # quiet bins retain soft-mask mixture phase so pa_unw + pa_unw_leak_rescored recover them.
+    mix = synth["mix"]
+    n = len(mix)
+    high_sdr = {}
+    for k, real_s in synth["stems"].items():
+        sep_s = synth["sep_four"][k]
+        out = np.zeros_like(real_s)
+        for ch in range(2):
+            _, _, S = stft(real_s[:, ch], fs=RATE, nperseg=2048, noverlap=1536)
+            _, _, Ss = stft(sep_s[:, ch], fs=RATE, nperseg=2048, noverlap=1536)
+            _, _, M = stft(mix[:, ch], fs=RATE, nperseg=2048, noverlap=1536)
+            ratio = np.abs(S) / (np.abs(M) + 1e-12)
+            _, rec = istft(np.where(ratio >= 0.20, S, Ss), fs=RATE, nperseg=2048, noverlap=1536)
+            out[:, ch] = rec[:n].astype(np.float32)
+        high_sdr[k] = out
+
+    r = prov.detect_stem_set(high_sdr, RATE, stream0_mix=mix)
+    doc = _assert_valid_schema(r)
+    assert r.verdict == "likely_separated"
+    assert all(p["pa"] is None or p["pa"] < prov.PAIR_SEP_MIN for p in doc["measurements"]["pairs"].values())
+    unw_hits = [p for p in doc["measurements"]["pairs"].values()
+                if p["pa_unw"] is not None and p["pa_unw"] >= prov.PAIR_UNW_SEP_MIN]
+    assert len(unw_hits) >= 2
+
+
+def test_schema_check_accepts_v1_and_v2_and_rejects_unknown():
+    prov.check({"schema": prov.SCHEMA, "version": 1})
+    prov.check({"schema": prov.SCHEMA, "version": 2})
+    with pytest.raises(ValueError):
+        prov.check({"schema": prov.SCHEMA, "version": 3})
+
+
+
 
