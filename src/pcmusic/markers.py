@@ -11,8 +11,10 @@ import os
 import re
 from dataclasses import dataclass
 
-# Roformer, hybrid, demucs: best first
-SEPARATORS = ("RF", "HY", "DE")
+# Keep existing ranks stable. Both Stem Fission sizes share roformer's tier
+# until we have a production comparison across inputs.
+_RANK = {"RF": 0, "HY": 1, "DE": 2, "SFS": 0, "SFL": 0}
+SEPARATORS = tuple(_RANK)
 # Sources of real stems: official stems, Fortnite Festival, Rock Band
 REAL = ("Official", "FN", "RB")
 # Sources that are a game's own cut of the song, which can differ in length from the release
@@ -50,7 +52,7 @@ def parse_marker(marker: str) -> Source | None:
         if not all(t.startswith("+") and t[1:] in SEPARATORS for t in grafts):
             return None
         # Grafted twice, the weaker separator decides: its part is the weak link
-        grafted = max((SEPARATORS.index(t[1:]) for t in grafts), default=None)
+        grafted = max((_RANK[t[1:]] for t in grafts), default=None)
         if first == "FN":
             rank = 30 if grafted is None else 20 + grafted
         elif first == "RB":
@@ -65,7 +67,7 @@ def parse_marker(marker: str) -> Source | None:
         return None
     # A separation: (RF), then SR or AT for a surround or Atmos input, then AC and IN
     # for an acapella or instrumental that helped, then any other two capitals.
-    separator, rest = SEPARATORS.index(first), tokens[1:]
+    separator, rest = _RANK[first], tokens[1:]
     if not all(_LETTERS.fullmatch(t) for t in rest):
         return None
     helped = sum(t in ("AC", "IN") for t in rest)
@@ -120,7 +122,12 @@ def mark_title(title: str, marker: str | None, carry_from: str | None = None) ->
         if not wrapped:
             kept = f" ({' '.join(inner)})" if inner else ""
             return f"{title}{kept} {marker}"
+        # A new separation replaces the old source. Joining two separator
+        # codes would make the second look like a helper or break the grammar.
+        parts = wrapped[1].split()
+        if parts and parts[0] in SEPARATORS and parse_marker(wrapped[1]):
+            inner = []
         # Letters the stems already carry are not repeated: HOT TO GO's demo (FN +RF)
         # extended again by roformer is still FN stems with roformer added
-        inner += [part for part in wrapped[1].split() if part not in inner]
+        inner += [part for part in parts if part not in inner]
     return f"{title} ({' '.join(inner)})" if inner else title

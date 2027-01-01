@@ -68,3 +68,26 @@ def test_the_marker_joins_one_the_stems_already_had(title, marker, carry, expect
 
 def test_a_joined_marker_still_parses():
     assert split_title(mark_title("Work Work (FN +RF)", "(+HY)"))[1].rank == 21
+
+
+@pytest.mark.parametrize("code", ["SFS", "SFL"])
+@pytest.mark.parametrize("suffix", ["", " SR", " AT", " IN", " AC", " AC IN", " IN SX"])
+def test_fission_separations(code, suffix):
+    marker = code + suffix
+    title = mark_title("Song (Remix) (RF)", f"({marker})")
+    assert title == f"Song (Remix) ({marker})"
+    assert split_title(title) == ("Song (Remix)", parse_marker(marker))
+    assert source_of("Song", title + ".stem.mp4").rank == parse_marker("RF" + suffix).rank
+    assert mark_title(title, "(DE SR)") == "Song (Remix) (DE SR)"
+
+
+@pytest.mark.parametrize("code", ["SFS", "SFL"])
+def test_fission_grafts(code):
+    graft = f"(+{code})"
+    assert mark_title("Song", graft) == f"Song {graft}"
+    title = mark_title("Song", graft, carry_from="Old (FN)")
+    assert title == mark_title(title, graft) == f"Song (FN +{code})"
+    assert split_title(title)[1].game_cut
+    assert parse_marker(f"FN +{code} +DE").rank == 22
+    assert parse_marker(f"{code} XYZ") is None
+    assert parse_marker("SFX") is None

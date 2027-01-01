@@ -18,15 +18,16 @@ A marker is tokens separated by spaces, in one of two forms.
 | `FN` | Fortnite Festival |
 | `RB` | Rock Band |
 | `RF`, `HY`, `DE` | Separated by roformer, hybrid or demucs, best first |
-| `+RF`, `+HY`, `+DE` | A graft: real stems with a part separated by that separator added |
+| `SFS`, `SFL` | Stem Fission Small or Large |
+| `+RF`, `+HY`, `+DE`, `+SFS`, `+SFL` | A graft: real stems with a part separated by that separator added |
 | `SR`, `AT` | The separation's input was a surround or an Atmos mix, not stereo |
 | `AC`, `IN` | An acapella or an instrumental of the song helped the separation |
 | Any other two capitals | A model of its own for one stem, such as `SX` for saxophone |
 
-A marker names its input, never its output. Parts are never single letters, since `A` and `I` side by side read as AI.
+A new separation replaces the previous marker. A graft adds its separator once. A marker names its input, never its output. Parts are never single letters, since `A` and `I` side by side read as AI.
 
 ## Ranking
-Lower is cleaner. The order is a judgement of how clean each source's stems are to pull apart, and the gaps leave room for new letters. `s` is the separator's place: 0 for `RF`, 1 for `HY`, 2 for `DE`. A token beyond `SR`, `AT`, `AC` and `IN` is an extra.
+Lower is cleaner. The order is a judgement of how clean each source's stems are to pull apart, and the gaps leave room for new letters. `s` is the separator's place: 0 for `RF`, `SFS` and `SFL`, 1 for `HY`, 2 for `DE`. A token beyond `SR`, `AT`, `AC` and `IN` is an extra.
 
 | Source | Rank |
 | --- | --- |
