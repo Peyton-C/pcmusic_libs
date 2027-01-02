@@ -21,9 +21,18 @@ Pass `model=` to `tracking.track(samples, rate)`, `tracking.analyze(path)` or `a
 
 With Beat This, pcmusic keeps the grid that fits its own beats better. The mix wins a tie or a disagreement on the count. Pass `bpm=` to either analyzer to keep one tempo and track only the mix.
 
-PhaseIt's automatic decoder can miss beats between segments. `track` returns those times with the gaps intact. Both analyzers fit a grid across the gaps.
-
+## PhaseIt
 pcmusic downloads [PhaseIt v1](https://huggingface.co/alluja/PhaseIt) on first use and caches it in `phaseit-v1` under `PCMUSIC_CACHE` or torch's checkpoints folder.
+
+Pass these options with `model="phaseit"` to `track` or either analyzer. `track` returns the decoded times. Both analyzers fit a grid to those times.
+
+| Option | What |
+| --- | --- |
+| `decoder="auto"` (default) | PhaseIt can change tempo between segments. It sometimes misses a beat at a join. |
+| `decoder="constant"` | PhaseIt estimates one tempo for the whole recording. pcmusic keeps the grid at one tempo, with no drift or changes. A supplied BPM takes precedence. |
+| `repair_gaps=True` (experimental, auto only) | pcmusic inserts a beat at the midpoint of a gap near a join. It leaves existing beats and downbeat labels untouched. |
+
+Repair requires a segment boundary within 60 ms of the midpoint. The gap must span more than 1.9 and less than 2.1 times the median of the three intervals on either side. All six must differ from that median by less than 6%. Repair can fill an intentional pause.
 
 ## The grid
 A grid holds pieces, each at one tempo from its time and beat until the next, which is how Serato and Mixxx store one too. A plain grid is one piece: a BPM and `beat_zero`, the time of beat 0.

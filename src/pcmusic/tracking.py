@@ -65,40 +65,81 @@ def _phaseit(device: str):
     model.load_state_dict(load_file(weights))
     model.to(device).eval()
 
-    def predict(samples, rate):
+    def predict(samples, rate, *, decoder, repair_gaps):
         if rate != RATE:
             from scipy.signal import resample_poly
             samples = resample_poly(samples, RATE, rate)
-        grid = predict_from_mel(model, extract_multires_mel(samples), torch.device(device), mode="auto")
+        grid = predict_from_mel(model, extract_multires_mel(samples), torch.device(device), mode=decoder)
         # The Rekordbox export rounds to milliseconds. Keep the decoder's full precision
-        # and its bar labels, even where a segment boundary drops a beat, as on
-        # !Franchesckaar! at 0:29. gridfit counts the steps across the gap.
-        return ([b.time_sec for b in grid.beats],
-                [b.time_sec for b in grid.beats if b.beat_number == 1])
+        # and its own bar labels. A missing beat need not be a missing downbeat.
+        beats = np.array([b.time_sec for b in grid.beats], dtype=float)
+        if repair_gaps:
+            beats = _repair_gaps(beats, grid.anchors_sec)
+        return beats, [b.time_sec for b in grid.beats if b.beat_number == 1]
 
     return predict
 
 
+def _repair_gaps(beats: np.ndarray, anchors) -> np.ndarray:
+    """Insert a beat at an isolated double interval across a PhaseIt segment boundary."""
+    # !Franchesckaar! at 0:29 and Teenage Dream at 0:07.5 lose a beat at a join.
+    # A real tempo change can also double an interval. Require three steady intervals
+    # on each side, all from the original detections, as in the benchmark's seam.py.
+    anchors = np.asarray(anchors, dtype=float)
+    if not anchors.size or len(beats) < 8:
+        return beats
+    gaps = np.diff(beats)
+    insertions = []
+    for i in range(3, len(gaps) - 3):
+        midpoint = (beats[i] + beats[i + 1]) / 2
+        if not np.any(np.abs(anchors - midpoint) <= 0.060):
+            continue
+        nearby = np.r_[gaps[i - 3:i], gaps[i + 1:i + 4]]
+        period = np.median(nearby)
+        if period <= 0 or not 1.90 < gaps[i] / period < 2.10:
+            continue
+        if np.max(np.abs(nearby / period - 1)) < 0.06:
+            insertions.append(midpoint)
+    return np.sort(np.concatenate((beats, insertions))) if insertions else beats
+
+
 def track(samples: np.ndarray, rate: int = RATE, device: str = "cpu", *,
-          model: str = DEFAULT_MODEL) -> tuple[np.ndarray, np.ndarray]:
-    """Beat and downbeat times in seconds from mono or (frames, channels) audio."""
+          model: str = DEFAULT_MODEL, decoder: str = "auto",
+          repair_gaps: bool = False) -> tuple[np.ndarray, np.ndarray]:
+    """Beat and downbeat times in seconds from mono or (frames, channels) audio.
+
+    PhaseIt can decode at one constant tempo or repair isolated gaps in auto mode.
+    """
+    if decoder not in ("auto", "constant"):
+        raise ValueError(f"unknown decoder {decoder!r}, expected 'auto' or 'constant'")
+    if model != "phaseit" and (decoder != "auto" or repair_gaps):
+        raise ValueError("constant decoding and gap repair require model='phaseit'")
+    if repair_gaps and decoder != "auto":
+        raise ValueError("gap repair requires decoder='auto'")
     samples = np.asarray(samples, dtype=np.float32)
     if samples.ndim == 2:
         samples = samples.mean(axis=1)
     # An MCP server speaks JSON over stdout, so the first-run checkpoint download and any
     # library output must not reach it
     with contextlib.redirect_stdout(sys.stderr):
-        beats, downbeats = _tracker(device, model)(samples, rate)
+        predict = _tracker(device, model)
+        if model == "phaseit":
+            beats, downbeats = predict(samples, rate, decoder=decoder, repair_gaps=repair_gaps)
+        else:
+            beats, downbeats = predict(samples, rate)
     return np.asarray(beats, dtype=float), np.asarray(downbeats, dtype=float)
 
 
-def analyze(path, *, bpm: float | None = None, model: str = DEFAULT_MODEL, device: str = "cpu",
-            ffmpeg: str | None = None) -> Fit:
+def analyze(path, *, bpm: float | None = None, model: str = DEFAULT_MODEL, decoder: str = "auto",
+            repair_gaps: bool = False, device: str = "cpu", ffmpeg: str | None = None) -> Fit:
     """Track a recording's mix and fit a grid to it, tempo changes and drift included. A
     supplied BPM is kept, and the grid then neither changes tempo nor follows drift.
 
-    PhaseIt tracks the mix once. Beat This also tracks a stem file without its vocal
-    and keeps the better fit. The mix is what Beat This was trained on, and the drum stem
+    PhaseIt tracks the mix once. Its constant decoder keeps one tempo through fitting,
+    and optional gap repair runs before fitting the automatic decoder's beats.
+
+    Beat This also tracks a stem file without its vocal and keeps the better fit.
+    The mix is what Beat This was trained on, and the drum stem
     alone misses songs carried by other parts, such as Royals. But a voice can pull it off
     the pulse where little else plays: on Kaleidoscope, piano, strings and Chappell Roan,
     it counted half the song at double time with the grid 200 to 340 ms out, and without
@@ -106,8 +147,9 @@ def analyze(path, *, bpm: float | None = None, model: str = DEFAULT_MODEL, devic
     """
     mix = audio.read(path, rate=RATE, channels=1, ffmpeg=ffmpeg)[:, 0]
     duration = len(mix) / RATE
-    automatic = bpm is None
-    found = fit(*track(mix, device=device, model=model), duration, bpm, automatic)
+    automatic = bpm is None and decoder != "constant"
+    beats, downbeats = track(mix, device=device, model=model, decoder=decoder, repair_gaps=repair_gaps)
+    found = fit(beats, downbeats, duration, bpm, automatic)
     if not automatic or model == "phaseit":
         return found
     try:

@@ -1,5 +1,5 @@
 # Analysis JSON
-pcmusic writes a recording's analysis as one JSON document, so a program in any language reads the grid, key, loudness and singing without running Python. `pcmusic.analysis` builds, writes and reads it, and `analyze(path)` makes one from a file. Add `pcmusic[grid]` for Beat This or, on Python 3.12, add `pcmusic[phaseit]` and pass `model="phaseit"` for PhaseIt. See [grid.md](grid.md#tracking).
+pcmusic writes a recording's analysis as one JSON document, so a program in any language reads the grid, key, loudness and singing without running Python. `pcmusic.analysis` builds, writes and reads it, and `analyze(path)` makes one from a file. Add `pcmusic[grid]` for Beat This or, on Python 3.12, add `pcmusic[phaseit]` and pass `model="phaseit"` for PhaseIt. See [grid.md](grid.md#phaseit) for constant tempo and gap repair.
 
 ## Document
 Version 2. A change to the layout bumps the version, and a reader refuses a version it does not know. Version 2 added `key`, `loudness` and `vocals`, so pcmusic still reads version 1.
@@ -58,7 +58,7 @@ All times are seconds into the recording.
 | `vocals` | `[start, end]` stretches where the vocal stem is singing, or null without a vocal stem |
 | `tracking.source` | What was tracked: `mix`, or `instrumental` for the stems without the vocal |
 | `tracking.downbeat_found` | Whether beat 0 is a downbeat the tracker heard, rather than a guess at the phase |
-| `tracking.beats`, `tracking.downbeats` | The tracked times, to the millisecond |
+| `tracking.beats`, `tracking.downbeats` | The tracked times, to the millisecond. With gap repair, `beats` includes inserted beats and `downbeats` keeps the original detections |
 | `tracking.off_grid` | `[start, end]` ranges where tracked beats leave the grid |
 | `tracking.drift` | Where a following grid moves from the main tempo, with its tempo at each end |
 

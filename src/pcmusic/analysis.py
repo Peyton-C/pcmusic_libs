@@ -69,13 +69,15 @@ def document(path, found: Fit, *, key: dict | None = None, loud: loudness.Loudne
 
 
 def analyze(path, *, bpm: float | None = None, model: str = tracking.DEFAULT_MODEL,
-            device: str = "cpu", ffmpeg: str | None = None) -> dict:
+            decoder: str = "auto", repair_gaps: bool = False, device: str = "cpu",
+            ffmpeg: str | None = None) -> dict:
     """Analyze a recording or stem file into a document with its grid, key, loudness and,
     with a vocal stem, where it is sung. The model selects the beat tracker.
 
     The key is found in the stems without drums where there are stems, and in the mix
     where there are not. Loudness is the mix's."""
-    found = tracking.analyze(path, bpm=bpm, model=model, device=device, ffmpeg=ffmpeg)
+    found = tracking.analyze(path, bpm=bpm, model=model, decoder=decoder, repair_gaps=repair_gaps,
+                             device=device, ffmpeg=ffmpeg)
     mix = audio.read(path, rate=48_000, ffmpeg=ffmpeg)
     loud = loudness.measure(mix, 48_000)
     try:
