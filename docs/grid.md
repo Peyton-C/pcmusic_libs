@@ -1,5 +1,5 @@
 # Beat grids
-A grid maps recording seconds to song beats and bars and back. pcmusic fits one to the beats Beat This hears, finds tempo changes, and follows the music where a band or a tracker drifts from one tempo. The fitting is Red Wine Supernova's, which bejeweled shares, and gives the grids it gave there.
+A grid maps recording seconds to song beats and bars and back. pcmusic fits one to the beats Beat This or PhaseIt hears, finds tempo changes, and follows the music where a band or a tracker drifts from one tempo. The fitting is Red Wine Supernova's, which bejeweled shares, and gives the grids it gave there.
 
 ## Counting
 Beat 0 is the first downbeat and starts bar 1. The pickup before it is bar 0, and both beats and bars may be fractional. Lengths and shifts in bars are unaffected. A project that counts from 0 converts at its own edge.
@@ -9,9 +9,30 @@ Beat 0 is the first downbeat and starts bar 1. The pickup before it is bar 0, an
 | --- | --- | --- |
 | `pcmusic.grid` | numpy | `Grid`, the conversions, Serato-style beat markers, and the dict the analysis JSON holds |
 | `pcmusic.gridfit` | numpy | Fitting a grid to tracked beats, tempo changes, drift, and doubling or halving a grid |
-| `pcmusic.tracking` | the `grid` extra | Beat This, and `analyze`, which tracks a file and fits its grid |
+| `pcmusic.tracking` | the `grid` or `phaseit` extra | `track` for beat and downbeat times in seconds, `analyze` for a file's fitted grid |
 
-Add `pcmusic[grid]` for tracking. It brings torch. Fitting needs only numpy, so a project with beats from elsewhere leaves the extra out.
+## Tracking
+Pass `model=` to `tracking.track(samples, rate)`, `tracking.analyze(path)` or `analysis.analyze(path)`. Both trackers bring torch. If you have beat times already, leave both extras out.
+
+| Model | Install | Audio |
+| --- | --- | --- |
+| `"beat-this"` (default) | `pcmusic[grid]` | The mix and, on a stem file with vocals, the instrumental |
+| `"phaseit"` | `pcmusic[phaseit]` on Python 3.12 | The mix alone |
+
+With Beat This, pcmusic keeps the grid that fits its own beats better. The mix wins a tie or a disagreement on the count. Pass `bpm=` to either analyzer to keep one tempo and track only the mix.
+
+## PhaseIt
+pcmusic downloads [PhaseIt v1](https://huggingface.co/alluja/PhaseIt) on first use and caches it in `phaseit-v1` under `PCMUSIC_CACHE` or torch's checkpoints folder.
+
+Pass these options with `model="phaseit"` to `track` or either analyzer. `track` returns the decoded times. Both analyzers fit a grid to those times.
+
+| Option | What |
+| --- | --- |
+| `decoder="auto"` (default) | PhaseIt can change tempo between segments. It sometimes misses a beat at a join. |
+| `decoder="constant"` | PhaseIt estimates one tempo for the whole recording. pcmusic keeps the grid at one tempo, with no drift or changes. A supplied BPM takes precedence. |
+| `repair_gaps=True` (experimental, auto only) | pcmusic inserts a beat at the midpoint of a gap near a join. It leaves existing beats and downbeat labels untouched. |
+
+Repair requires a segment boundary within 60 ms of the midpoint. The gap must span more than 1.9 and less than 2.1 times the median of the three intervals on either side. All six must differ from that median by less than 6%. Repair can fill an intentional pause.
 
 ## The grid
 A grid holds pieces, each at one tempo from its time and beat until the next, which is how Serato and Mixxx store one too. A plain grid is one piece: a BPM and `beat_zero`, the time of beat 0.
@@ -35,8 +56,6 @@ A `Fit` holds the grid, the `model` it followed from, the tracked beats, whether
 
 Pass a BPM with `automatic=False` to keep it. The grid then neither changes tempo nor follows.
 
-A file with a vocal stem is tracked twice, as the mix and without the vocal, and `tracking.analyze` keeps the grid that fits its own beats better. The mix wins a tie, and always wins against a grid at another count.
-
 `gridfit.rescale` doubles or halves a grid with its downbeats kept. Beat This counts half-time hip-hop at its slow pulse, where a DJ counts double.
 
 ## Fixtures
@@ -44,6 +63,6 @@ A file with a vocal stem is tracked twice, as the mix and without the vocal, and
 
 | Field | What |
 | --- | --- |
-| `beats`, `downbeats` | Seconds, as Beat This heard them |
+| `beats`, `downbeats` | Seconds, as Beat This or PhaseIt heard them |
 | `duration` | The recording's length in seconds |
 | `expected` | `bpm`, `beat_zero`, `beats_per_bar`, `tempo_changes`, `markers`, `downbeat_found`, `off_grid` and `drift` |

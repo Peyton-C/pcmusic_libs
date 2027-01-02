@@ -10,14 +10,21 @@ uv add "pcmusic @ git+https://github.com/Peyton-C/pcmusic_libs"
 
 For local co-development from a sibling checkout, use `uv add --editable ../pcmusic_libs`.
 
-pcmusic needs Python 3.11 or newer, numpy and SciPy. Reading and writing audio needs FFmpeg on your PATH, or set `PCMUSIC_FFMPEG` to its path. Stretching needs rubberband on your PATH (`brew install rubberband` on macOS, `apt install rubberband-cli` on Debian/Ubuntu), or set `PCMUSIC_RUBBERBAND`. Rendering MIDI needs `swiftc` on macOS or FluidSynth. Tracking beats needs Beat This, which brings torch, so add the `grid` extra for it: `uv add "pcmusic[grid] @ git+https://github.com/Peyton-C/pcmusic_libs"`. Tests run with `uv run pytest`, and the audio tests skip without FFmpeg or rubberband.
+pcmusic needs Python 3.11 or newer, numpy and SciPy. Reading and writing audio needs FFmpeg on your PATH, or set `PCMUSIC_FFMPEG` to its path. Stretching needs rubberband on your PATH (`brew install rubberband` on macOS, `apt install rubberband-cli` on Debian/Ubuntu), or set `PCMUSIC_RUBBERBAND`. Rendering MIDI needs `swiftc` on macOS or FluidSynth. Tests run with `uv run pytest`, and the audio tests skip without FFmpeg or rubberband.
+
+Both beat trackers bring torch. Add the extra for the one you use.
+
+| Tracker | Install |
+| --- | --- |
+| Beat This (default) | `uv add "pcmusic[grid] @ git+https://github.com/Peyton-C/pcmusic_libs"` |
+| PhaseIt (Python 3.12 only) | `uv add "pcmusic[phaseit] @ git+https://github.com/Peyton-C/pcmusic_libs"` |
 
 ## Modules
 | Module | What |
 | --- | --- |
 | `pcmusic.grid` | Beat grids: seconds to beats and bars and back, across tempo changes. Bars count from 1, and beat 0 is the first downbeat. See [docs/grid.md](docs/grid.md) |
 | `pcmusic.gridfit` | Fitting a grid to tracked beats, with tempo changes and drift, in numpy alone |
-| `pcmusic.tracking` | Beat This, and a file's grid from its mix or its stems without the vocal. Needs the `grid` extra |
+| `pcmusic.tracking` | Beats, downbeats and a fitted grid from Beat This or PhaseIt. See [docs/grid.md](docs/grid.md#tracking) |
 | `pcmusic.analysis` | The analysis JSON other languages read, and `analyze`, which makes one from a file. See [docs/analysis.md](docs/analysis.md) |
 | `pcmusic.harmony` | A song's key from its audio, and how much of a part sits in a key at each shift. See [docs/harmony.md](docs/harmony.md) |
 | `pcmusic.loudness` | EBU R128 loudness, loudness range and true peak. See [docs/loudness.md](docs/loudness.md) |

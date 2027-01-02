@@ -29,9 +29,9 @@ from scipy.signal import resample_poly
 from . import align, audio, ffmpeg as ff, stemfile
 
 SCHEMA = "pcmusic.provenance"
-VERSION = 1
-READS = (1,)
-ESTIMATOR_VERSION = "1.0.0"
+VERSION = 2
+READS = (1, 2)
+ESTIMATOR_VERSION = "2.0.0"
 
 # Analysis STFT parameters: 16 kHz, 100 ms Hann frames (10 Hz bins), 50% overlap to
 # suppress frame-grid sensitivity on short transients and localized grafts.
@@ -72,6 +72,21 @@ STANDALONE_SIDE_REAL_MIN = -0.20
 STANDALONE_SIDE_REAL_MAX = 0.18
 STANDALONE_SIDE_SEP_MIN = 0.20
 
+# Unweighted weak-bin phase agreement thresholds: quadratic |HA|^2 weighting lets a few
+# cleanly separated transient bins drown out quieter bins where high-SDR complex-mask
+# separators (Stem Fission Small/Large on Temperature, Bottom Bitch, Revolving door) still
+# leak mixture phase. Gated by 4-band gain (multiband dynamics) and per-bin median L(f)
+# residual cos^2 (0.500 for independent stems and 1 ms acoustic bleed; >0.515 for masks).
+STANDALONE_UNW_REAL_MAX = 0.08
+STANDALONE_UNW_4B_REAL_MAX = 0.06
+STANDALONE_DELEAK_COS2_MIN = 0.515
+STANDALONE_DELEAK_COS2_HARD = 0.535
+STANDALONE_UNW_SEP_MIN = 0.28
+STANDALONE_UNW_4B_SEP_MIN = 0.24
+STANDALONE_UNW_DELEAK_COS2_SEP_MIN = 0.535
+STANDALONE_UNW_LEAK_MIN = 0.02
+STANDALONE_UNW_SIDE_SEP_MIN = 0.16
+
 # Confounder thresholds
 # Zero-lag static bleed (-20 dB) drops to ~-0.17 under weak-bin L(f) re-scoring while
 # neural separations remain positive (+0.16 to +0.22).
@@ -103,6 +118,13 @@ PAIR_SEP_MIN = 0.25
 PAIR_SIDE_ASSIST_MONO_MIN = 0.20
 PAIR_SIDE_ASSIST_MIN = 0.25
 PAIR_INVERTED_MAX = -0.25
+# Unweighted pairwise phase agreement catches high-SDR separations (Stem Fission Small/Large
+# on Not Like Us, Pon de Replay, I think about it all the time, Big Dawgs Large) whose loud
+# overlapping bins dilute quadratic min(|A|, |B|)^2 PA, while genuine Official pairs sit near 0.
+PAIR_UNW_REAL_MAX = 0.08
+PAIR_UNW_SEP_MIN = 0.14
+PAIR_UNW_PA_FLOOR = 0.05
+PAIR_UNW_LEAK_MIN = 0.05
 
 # Stream-0 sum check: when stream 0 is synthesized from the stems, standalone residual
 # tests against stream 0 measure the same pair algebraically and must not double-count.
@@ -458,6 +480,37 @@ def _standalone_segment(X_seg: np.ndarray, A_seg: np.ndarray, seg_start: float) 
     den_low_t = (w_all[:, _LOW_MASK] * low_sel).sum(axis=1)
     weak_bin_count = int(wk_sel.sum())
 
+    # Unweighted weak-bin cosine phase agreement (all weak bins above energy floors share
+    # unit weight so high-SNR separated transients do not mask quiet-bin mixture phase).
+    cos_main = np.real(HA_m[:, _MAIN_MASK] * R_m[:, _MAIN_MASK].conj()) / (
+        abs_ha[:, _MAIN_MASK] * abs_r[:, _MAIN_MASK] + 1e-24
+    )
+    num_unw_t = (cos_main * wk_sel).sum(axis=1)
+    den_unw_t = wk_sel.sum(axis=1).astype(np.float64)
+
+    # Per-bin median complex ratio L_med(f) on HA_base / R (before per-frame g(t)) removes
+    # static bleed including 1 ms acoustic delay ramps; for independent stems and 1 ms mic
+    # bleed, residual cos^2 collapses to ~0.500 while time-varying neural masks stay >0.515.
+    ha_base_main = HA_base[:, _MAIN_MASK]
+    r_main = R_m[:, _MAIN_MASK]
+    L_med = np.zeros(ha_base_main.shape[1], dtype=np.complex128)
+    valid_cols = wk_sel.sum(axis=0) >= 5
+    if np.any(valid_cols):
+        Z_sub = np.where(
+            wk_sel[:, valid_cols],
+            ha_base_main[:, valid_cols] / (r_main[:, valid_cols] + 1e-24),
+            np.nan + 1j * np.nan,
+        )
+        L_med[valid_cols] = (
+            np.nan_to_num(np.nanmedian(Z_sub.real, axis=0))
+            + 1j * np.nan_to_num(np.nanmedian(Z_sub.imag, axis=0))
+        )
+    ha_base_dl = ha_base_main - L_med[None, :] * r_main
+    cos_dl_base = np.real(ha_base_dl * r_main.conj()) / (
+        np.abs(ha_base_dl) * abs_r[:, _MAIN_MASK] + 1e-24
+    )
+    num_cos2_t = ((cos_dl_base ** 2) * wk_sel).sum(axis=1)
+
     # Weak-bin static leak L(f) re-score: separates zero-lag static bleed or DIY
     # subtraction from time-varying neural separation masks.
     L_num = _smooth9((weak_mask * HA_m * R_m.conj()).sum(axis=0))
@@ -479,10 +532,17 @@ def _standalone_segment(X_seg: np.ndarray, A_seg: np.ndarray, seg_start: float) 
     num_4b_all, w_4b_all = _phase_agreement_terms(HA_4b[:, _MAIN_MASK], R_4b[:, _MAIN_MASK])
     num_4b_t = (num_4b_all * wk_4b_sel).sum(axis=1)
     den_4b_t = (w_4b_all * wk_4b_sel).sum(axis=1)
+    cos_4b = np.real(HA_4b[:, _MAIN_MASK] * R_4b[:, _MAIN_MASK].conj()) / (
+        np.abs(HA_4b[:, _MAIN_MASK]) * np.abs(R_4b[:, _MAIN_MASK]) + 1e-24
+    )
+    num_unw_4b_t = (cos_4b * wk_4b_sel).sum(axis=1)
+    den_unw_4b_t = wk_4b_sel.sum(axis=1).astype(np.float64)
 
     # Stereo side channel (reusing mono broadband g(t), gated by side energy)
     num_side_t = np.zeros(n_frames, dtype=np.float64)
     den_side_t = np.zeros(n_frames, dtype=np.float64)
+    num_side_unw_t = np.zeros(n_frames, dtype=np.float64)
+    den_side_unw_t = np.zeros(n_frames, dtype=np.float64)
     x_side_e = 0.0
     a_side_e = 0.0
     if xs is not None and as_ is not None:
@@ -505,6 +565,11 @@ def _standalone_segment(X_seg: np.ndarray, A_seg: np.ndarray, seg_start: float) 
         num_s_all, w_s_all = _phase_agreement_terms(HA_s[:, _MAIN_MASK], R_s[:, _MAIN_MASK])
         num_side_t = (num_s_all * wk_s_sel).sum(axis=1)
         den_side_t = (w_s_all * wk_s_sel).sum(axis=1)
+        cos_s = np.real(HA_s[:, _MAIN_MASK] * R_s[:, _MAIN_MASK].conj()) / (
+            np.abs(HA_s[:, _MAIN_MASK]) * np.abs(R_s[:, _MAIN_MASK]) + 1e-24
+        )
+        num_side_unw_t = (cos_s * wk_s_sel).sum(axis=1)
+        den_side_unw_t = wk_s_sel.sum(axis=1).astype(np.float64)
 
     return {
         "seg_start": seg_start,
@@ -519,6 +584,9 @@ def _standalone_segment(X_seg: np.ndarray, A_seg: np.ndarray, seg_start: float) 
         "weak_bin_count": weak_bin_count,
         "num_wk_t": num_wk_t,
         "den_wk_t": den_wk_t,
+        "num_unw_t": num_unw_t,
+        "den_unw_t": den_unw_t,
+        "num_cos2_t": num_cos2_t,
         "num_str_t": num_str_t,
         "den_str_t": den_str_t,
         "num_low_t": num_low_t,
@@ -527,8 +595,12 @@ def _standalone_segment(X_seg: np.ndarray, A_seg: np.ndarray, seg_start: float) 
         "den_leak_t": den_leak_t,
         "num_4b_t": num_4b_t,
         "den_4b_t": den_4b_t,
+        "num_unw_4b_t": num_unw_4b_t,
+        "den_unw_4b_t": den_unw_4b_t,
         "num_side_t": num_side_t,
         "den_side_t": den_side_t,
+        "num_side_unw_t": num_side_unw_t,
+        "den_side_unw_t": den_side_unw_t,
     }
 
 
@@ -790,6 +862,10 @@ def _empty_standalone_measurements() -> dict:
     return {
         "pa_wk": None,
         "wk_side": None,
+        "pa_wk_unw": None,
+        "wk_side_unw": None,
+        "pa_wk_unw_multiband": None,
+        "pa_wk_deleak_cos2": None,
         "pa_str": None,
         "wk_low": None,
         "pa_wk_multiband": None,
@@ -904,6 +980,9 @@ def _detect_standalone_from_aligned(
 
     num_wk = np.concatenate([s["num_wk_t"] for s in seg_results])
     den_wk = np.concatenate([s["den_wk_t"] for s in seg_results])
+    num_unw = np.concatenate([s["num_unw_t"] for s in seg_results])
+    den_unw = np.concatenate([s["den_unw_t"] for s in seg_results])
+    num_cos2 = np.concatenate([s["num_cos2_t"] for s in seg_results])
     num_str = np.concatenate([s["num_str_t"] for s in seg_results])
     den_str = np.concatenate([s["den_str_t"] for s in seg_results])
     num_low = np.concatenate([s["num_low_t"] for s in seg_results])
@@ -912,14 +991,21 @@ def _detect_standalone_from_aligned(
     den_leak = np.concatenate([s["den_leak_t"] for s in seg_results])
     num_4b = np.concatenate([s["num_4b_t"] for s in seg_results])
     den_4b = np.concatenate([s["den_4b_t"] for s in seg_results])
+    num_unw_4b = np.concatenate([s["num_unw_4b_t"] for s in seg_results])
+    den_unw_4b = np.concatenate([s["den_unw_4b_t"] for s in seg_results])
     num_side = np.concatenate([s["num_side_t"] for s in seg_results])
     den_side = np.concatenate([s["den_side_t"] for s in seg_results])
+    num_side_unw = np.concatenate([s["num_side_unw_t"] for s in seg_results])
+    den_side_unw = np.concatenate([s["den_side_unw_t"] for s in seg_results])
 
     pa_wk, n_eff = _pool_frames(num_wk, den_wk)
+    pa_wk_unw, _ = _pool_frames(num_unw, den_unw)
+    pa_wk_deleak_cos2, _ = _pool_frames(num_cos2, den_unw)
     pa_str, _ = _pool_frames(num_str, den_str)
     wk_low, _ = _pool_frames(num_low, den_low)
     pa_wk_leak, _ = _pool_frames(num_leak, den_leak)
     pa_wk_4b, _ = _pool_frames(num_4b, den_4b)
+    pa_wk_unw_4b, _ = _pool_frames(num_unw_4b, den_unw_4b)
 
     # Gate stereo side by both side-to-mid energy ratio and effective frame support so
     # mono stems do not score codec noise on (L - R) / 2.
@@ -929,8 +1015,10 @@ def _detect_standalone_from_aligned(
         and (x_side_e / x_main_e) >= MIN_SIDE_ENERGY_RATIO
     )
     raw_wk_side, n_eff_side = _pool_frames(num_side, den_side) if side_energy_ok else (None, 0.0)
+    raw_wk_side_unw, _ = _pool_frames(num_side_unw, den_side_unw) if side_energy_ok else (None, 0.0)
     side_valid = side_energy_ok and raw_wk_side is not None and n_eff_side >= MIN_SIDE_NEFF
     wk_side = raw_wk_side if side_valid else None
+    wk_side_unw = raw_wk_side_unw if side_valid else None
     if not side_valid:
         confounders["mono_side_unavailable"] = True
 
@@ -939,6 +1027,10 @@ def _detect_standalone_from_aligned(
     measurements = {
         "pa_wk": _clean_float(pa_wk, 4),
         "wk_side": _clean_float(wk_side, 4),
+        "pa_wk_unw": _clean_float(pa_wk_unw, 4),
+        "wk_side_unw": _clean_float(wk_side_unw, 4),
+        "pa_wk_unw_multiband": _clean_float(pa_wk_unw_4b, 4),
+        "pa_wk_deleak_cos2": _clean_float(pa_wk_deleak_cos2, 4),
         "pa_str": _clean_float(pa_str, 4),
         "wk_low": _clean_float(wk_low, 4),
         "pa_wk_multiband": _clean_float(pa_wk_4b, 4),
@@ -1086,6 +1178,70 @@ def _detect_standalone_from_aligned(
             reference=reference_info,
         )
 
+    # Unweighted weak-bin separation confirmation: catches high-SDR complex-mask outputs
+    # (Stem Fission Small on Temperature, Whine Up, Bottom Bitch, Revolving door) whose
+    # clean loud transients dilute quadratic pa_wk while quiet bins keep strong mixture
+    # phase. Static zero-lag bleed at -40..-20 dB gives negative pa_wk_leak_rescored
+    # (-0.09 to -0.16), so requiring pa_wk_leak >= STANDALONE_UNW_LEAK_MIN blocks it.
+    if (pa_wk_unw is not None and pa_wk_unw >= STANDALONE_UNW_SEP_MIN
+            and (pa_wk_unw_4b is None or pa_wk_unw_4b >= STANDALONE_UNW_4B_SEP_MIN)
+            and pa_wk_deleak_cos2 is not None
+            and pa_wk_deleak_cos2 >= STANDALONE_UNW_DELEAK_COS2_SEP_MIN):
+        if pa_wk_leak is None or pa_wk_leak < STANDALONE_UNW_LEAK_MIN:
+            confounders["static_bleed_or_subtraction"] = True
+            return ProvenanceResult(
+                mode="standalone",
+                verdict="inconclusive",
+                reason_codes=["static_bleed_or_subtraction"],
+                role_mapping=role_mapping,
+                measurements=measurements,
+                confounders=confounders,
+                sections=sections,
+                alignment=alignment.to_dict(),
+                reference=reference_info,
+            )
+        if side_valid:
+            if wk_side_unw is not None and wk_side_unw >= STANDALONE_UNW_SIDE_SEP_MIN:
+                codes = ["quiet_bin_phase_agreement", "stereo_side_phase_agreement"]
+                if partial_coverage:
+                    codes.append("partial_alignment_coverage")
+                return ProvenanceResult(
+                    mode="standalone",
+                    verdict="likely_separated",
+                    reason_codes=codes,
+                    role_mapping=role_mapping,
+                    measurements=measurements,
+                    confounders=confounders,
+                    sections=sections,
+                    alignment=alignment.to_dict(),
+                    reference=reference_info,
+                )
+            return ProvenanceResult(
+                mode="standalone",
+                verdict="inconclusive",
+                reason_codes=["mono_side_disagreement"],
+                role_mapping=role_mapping,
+                measurements=measurements,
+                confounders=confounders,
+                sections=sections,
+                alignment=alignment.to_dict(),
+                reference=reference_info,
+            )
+        codes = ["quiet_bin_phase_agreement"]
+        if partial_coverage:
+            codes.append("partial_alignment_coverage")
+        return ProvenanceResult(
+            mode="standalone",
+            verdict="likely_separated",
+            reason_codes=codes,
+            role_mapping=role_mapping,
+            measurements=measurements,
+            confounders=confounders,
+            sections=sections,
+            alignment=alignment.to_dict(),
+            reference=reference_info,
+        )
+
     # Check whether an otherwise clean global score hides a localized separated graft
     flagged_sections = [s for s in sections if s["verdict"] == "likely_separated"]
     if flagged_sections:
@@ -1132,6 +1288,31 @@ def _detect_standalone_from_aligned(
         )
 
     if pa_wk <= STANDALONE_REAL_MAX:
+        # Gate likely_real on unweighted weak-bin phase agreement and residual cos^2 after
+        # per-bin median L(f) subtraction: blocks high-SDR separations (Stem Fission Small
+        # and Large on Temperature, Whine Up, Rockabye, Big Up, Revolving door, SPEED LIMIT)
+        # while preserving genuine Official stems (0/843 lost) and 1 ms acoustic mic bleed.
+        unw_elev = (
+            pa_wk_unw is not None and pa_wk_unw > STANDALONE_UNW_REAL_MAX
+            and (pa_wk_unw_4b is None or pa_wk_unw_4b > STANDALONE_UNW_4B_REAL_MAX)
+            and pa_wk_deleak_cos2 is not None and pa_wk_deleak_cos2 > STANDALONE_DELEAK_COS2_MIN
+        )
+        bimodal_elev = (
+            pa_wk_deleak_cos2 is not None and pa_wk_deleak_cos2 >= STANDALONE_DELEAK_COS2_HARD
+            and pa_wk >= 0.05
+        )
+        if unw_elev or bimodal_elev:
+            return ProvenanceResult(
+                mode="standalone",
+                verdict="inconclusive",
+                reason_codes=["quiet_bin_phase_agreement"],
+                role_mapping=role_mapping,
+                measurements=measurements,
+                confounders=confounders,
+                sections=sections,
+                alignment=alignment.to_dict(),
+                reference=reference_info,
+            )
         if side_valid and wk_side is not None:
             if not (STANDALONE_SIDE_REAL_MIN <= wk_side <= STANDALONE_SIDE_REAL_MAX):
                 return ProvenanceResult(
@@ -1271,6 +1452,40 @@ def _pair_leak_rescore(Am: np.ndarray, Bm: np.ndarray, *, sign: float = 1.0) -> 
     return max(cands) if sign >= 0.0 else min(cands)
 
 
+def _pair_unw_leak_rescore(
+    Am: np.ndarray,
+    Bm: np.ndarray,
+    bin_ok: np.ndarray,
+    *,
+    sign: float = 1.0,
+) -> float | None:
+    """Two-way 9-bin smooth static-leak L(f) re-score on unweighted main-band cosines."""
+    if len(Am) < 2 or len(Bm) < 2 or not np.any(bin_ok):
+        return None
+    abs_a = np.abs(Am[:, _MAIN_MASK])
+    abs_b = np.abs(Bm[:, _MAIN_MASK])
+    den_t = bin_ok.sum(axis=1).astype(np.float64)
+
+    mag_b2 = (np.abs(Bm) ** 2).sum(axis=0)
+    eps_b = 1e-12 * float(np.median(mag_b2[_MAIN_MASK])) + 1e-24
+    L_ab = _smooth9((Am * Bm.conj()).sum(axis=0)) / (_smooth9(mag_b2) + eps_b)
+    A_dl = (Am - L_ab[None, :] * Bm)[:, _MAIN_MASK]
+    c1 = np.real(A_dl * Bm[:, _MAIN_MASK].conj()) / (np.abs(A_dl) * abs_b + 1e-24)
+    sc1, _ = _pool_frames((c1 * bin_ok).sum(axis=1), den_t)
+
+    mag_a2 = (np.abs(Am) ** 2).sum(axis=0)
+    eps_a = 1e-12 * float(np.median(mag_a2[_MAIN_MASK])) + 1e-24
+    L_ba = _smooth9((Bm * Am.conj()).sum(axis=0)) / (_smooth9(mag_a2) + eps_a)
+    B_dl = (Bm - L_ba[None, :] * Am)[:, _MAIN_MASK]
+    c2 = np.real(Am[:, _MAIN_MASK] * B_dl.conj()) / (abs_a * np.abs(B_dl) + 1e-24)
+    sc2, _ = _pool_frames((c2 * bin_ok).sum(axis=1), den_t)
+
+    cands = [v for v in (sc1, sc2) if v is not None]
+    if not cands:
+        return None
+    return max(cands) if sign >= 0.0 else min(cands)
+
+
 def _pair_metrics(A: np.ndarray, B: np.ndarray) -> dict:
     """Direct signed phase agreement between two time-aligned stems on mono, side, and <400 Hz,
     plus a pairwise static-leak L(f) re-score to distinguish shared dry buses from neural masks.
@@ -1284,6 +1499,7 @@ def _pair_metrics(A: np.ndarray, B: np.ndarray) -> dict:
     n_frames = len(Am)
     empty = {
         "pa": None, "pa_side": None, "pa_low": None, "pa_leak_rescored": None,
+        "pa_unw": None, "pa_side_unw": None, "pa_unw_leak_rescored": None,
         "n_eff": None, "n_eff_side": None, "active_seconds": 0.0,
         "side_valid": False, "a_active": False, "b_active": False,
         "num_t": np.zeros(0), "den_t": np.zeros(0),
@@ -1344,13 +1560,30 @@ def _pair_metrics(A: np.ndarray, B: np.ndarray) -> dict:
     # or common static send collapses to ~0 after subtracting smooth9 L(f), whereas a
     # time-varying neural separation mask stays positive in at least one direction.
     pa_leak_rescored = None
+    pa_unw = None
+    pa_unw_leak_rescored = None
     if raw_pa is not None and n_eff >= MIN_PAIR_NEFF and active_seconds >= MIN_ACTIVE_SECONDS:
         pa_leak_rescored = _pair_leak_rescore(Am_active, Bm_active, sign=1.0)
+        abs_am = np.abs(Am[:, _MAIN_MASK])
+        abs_bm = np.abs(Bm[:, _MAIN_MASK])
+        mean_a2 = float((abs_am ** 2).mean())
+        mean_b2 = float((abs_bm ** 2).mean())
+        bin_ok = (
+            frame_active[:, None]
+            & (abs_am ** 2 > max(1e-20, 1e-10 * mean_a2))
+            & (abs_bm ** 2 > max(1e-20, 1e-10 * mean_b2))
+        )
+        cos_ab = np.real(Am[:, _MAIN_MASK] * Bm[:, _MAIN_MASK].conj()) / (abs_am * abs_bm + 1e-24)
+        raw_pa_unw, n_eff_unw = _pool_frames((cos_ab * bin_ok).sum(axis=1), bin_ok.sum(axis=1).astype(np.float64))
+        if raw_pa_unw is not None and n_eff_unw >= MIN_PAIR_NEFF:
+            pa_unw = raw_pa_unw
+            pa_unw_leak_rescored = _pair_unw_leak_rescore(Am_active, Bm_active, bin_ok, sign=1.0)
 
     num_side_t = np.zeros(n_frames, dtype=np.float64)
     den_side_t = np.zeros(n_frames, dtype=np.float64)
     side_valid = False
     pa_side = None
+    pa_side_unw = None
     n_eff_side: float | None = None
     if as_ is not None and bs is not None:
         As, Bs = _stft(as_), _stft(bs)
@@ -1367,6 +1600,17 @@ def _pair_metrics(A: np.ndarray, B: np.ndarray) -> dict:
             if raw_side is not None and side_neff_val >= MIN_PAIR_NEFF and active_seconds >= MIN_ACTIVE_SECONDS:
                 pa_side = raw_side
                 side_valid = True
+                abs_as = np.abs(As[:, _MAIN_MASK])
+                abs_bs = np.abs(Bs[:, _MAIN_MASK])
+                bin_ok_s = (
+                    frame_active[:, None]
+                    & (abs_as ** 2 > max(1e-20, 1e-10 * float((abs_as ** 2).mean())))
+                    & (abs_bs ** 2 > max(1e-20, 1e-10 * float((abs_bs ** 2).mean())))
+                )
+                cos_s = np.real(As[:, _MAIN_MASK] * Bs[:, _MAIN_MASK].conj()) / (abs_as * abs_bs + 1e-24)
+                raw_su, su_neff = _pool_frames((cos_s * bin_ok_s).sum(axis=1), bin_ok_s.sum(axis=1).astype(np.float64))
+                if raw_su is not None and su_neff >= MIN_PAIR_NEFF:
+                    pa_side_unw = raw_su
 
     pa = raw_pa if (raw_pa is not None and n_eff >= MIN_PAIR_NEFF and active_seconds >= MIN_ACTIVE_SECONDS) else None
 
@@ -1375,6 +1619,9 @@ def _pair_metrics(A: np.ndarray, B: np.ndarray) -> dict:
         "pa_side": pa_side,
         "pa_low": pa_low,
         "pa_leak_rescored": pa_leak_rescored,
+        "pa_unw": pa_unw,
+        "pa_side_unw": pa_side_unw,
+        "pa_unw_leak_rescored": pa_unw_leak_rescored,
         "n_eff": n_eff if n_eff > 0 else None,
         "n_eff_side": n_eff_side,
         "active_seconds": active_seconds,
@@ -1583,6 +1830,9 @@ def _empty_paired_measurements(*, muxed: bool, standalone: dict | None = None) -
         "pa_side": None,
         "pa_low": None,
         "pa_leak_rescored": None,
+        "pa_unw": None,
+        "pa_side_unw": None,
+        "pa_unw_leak_rescored": None,
         "n_eff": None,
         "n_eff_side": None,
         "active_seconds": None,
@@ -1721,6 +1971,9 @@ def detect_paired(
         "pa_side": _clean_float(pa_side, 4),
         "pa_low": _clean_float(metrics["pa_low"], 4),
         "pa_leak_rescored": _clean_float(metrics["pa_leak_rescored"], 4),
+        "pa_unw": _clean_float(metrics["pa_unw"], 4),
+        "pa_side_unw": _clean_float(metrics["pa_side_unw"], 4),
+        "pa_unw_leak_rescored": _clean_float(metrics["pa_unw_leak_rescored"], 4),
         "n_eff": _clean_float(metrics["n_eff"], 2),
         "n_eff_side": _clean_float(metrics["n_eff_side"], 2),
         "active_seconds": _clean_float(metrics["active_seconds"], 3),
@@ -1969,6 +2222,9 @@ def detect_stem_set(
                 "pa_side": _clean_float(m["pa_side"], 4),
                 "pa_low": _clean_float(m["pa_low"], 4),
                 "pa_leak_rescored": _clean_float(m["pa_leak_rescored"], 4),
+                "pa_unw": _clean_float(m["pa_unw"], 4),
+                "pa_side_unw": _clean_float(m["pa_side_unw"], 4),
+                "pa_unw_leak_rescored": _clean_float(m["pa_unw_leak_rescored"], 4),
                 "n_eff": _clean_float(m["n_eff"], 2),
                 "n_eff_side": _clean_float(m["n_eff_side"], 2),
                 "active_seconds": _clean_float(m["active_seconds"], 3),
@@ -1993,6 +2249,9 @@ def detect_stem_set(
             "pa_side": _clean_float(m2["pa_side"], 4),
             "pa_low": _clean_float(m2["pa_low"], 4),
             "pa_leak_rescored": _clean_float(m2["pa_leak_rescored"], 4),
+            "pa_unw": _clean_float(m2["pa_unw"], 4),
+            "pa_side_unw": _clean_float(m2["pa_side_unw"], 4),
+            "pa_unw_leak_rescored": _clean_float(m2["pa_unw_leak_rescored"], 4),
             "n_eff": _clean_float(m2["n_eff"], 2),
             "n_eff_side": _clean_float(m2["n_eff_side"], 2),
             "active_seconds": _clean_float(m2["active_seconds"], 3),
@@ -2073,6 +2332,18 @@ def detect_stem_set(
     def _pair_passes_deleak(m: dict) -> bool:
         return m["pa_leak_rescored"] is not None and m["pa_leak_rescored"] >= PAIR_LEAK_RESCORE_MIN
 
+    def _pair_is_orig_static(m: dict) -> bool:
+        return (m["pa"] is not None and m["pa"] >= PAIR_STATIC_BLEED_MIN
+                and not _pair_passes_deleak(m))
+
+    def _pair_is_unw_elevated(m: dict) -> bool:
+        return (m["pa_unw"] is not None and m["pa_unw"] >= PAIR_UNW_SEP_MIN
+                and m["pa"] is not None and m["pa"] >= PAIR_UNW_PA_FLOOR)
+
+    def _pair_passes_unw_deleak(m: dict) -> bool:
+        return (m["pa_unw_leak_rescored"] is not None
+                and m["pa_unw_leak_rescored"] >= PAIR_UNW_LEAK_MIN)
+
     def _pair_is_inv_sep(m: dict) -> bool:
         return m["pa"] is not None and m["pa"] <= PAIR_INVERTED_MAX
 
@@ -2084,16 +2355,34 @@ def detect_stem_set(
             return False
         if m["side_valid"] and m["pa_side"] is not None and abs(m["pa_side"]) > PAIR_REAL_MAX + 0.06:
             return False
+        # Unweighted quiet-bin phase agreement blocks likely_real when energy-weighted pa
+        # is non-trivial and does not flip sign under static-leak L(f) (exempting brief
+        # localized static bleed bursts already filtered out by local L(f) and low-pa noise).
+        if (m["pa_unw"] is not None and abs(m["pa_unw"]) > PAIR_UNW_REAL_MAX
+                and abs(pa) >= PAIR_UNW_PA_FLOOR):
+            sgn = 1.0 if pa >= 0.0 else -1.0
+            if m["pa_leak_rescored"] is None or (sgn * m["pa_leak_rescored"]) > 0.0:
+                return False
         return True
 
-    pos_elevated = [(key, na, nb, m) for key, na, nb, m in measured if _pair_is_pos_elevated(m)]
-    pos_sep = [p for p in pos_elevated if _pair_passes_deleak(p[3])]
-    pos_static = [p for p in pos_elevated if not _pair_passes_deleak(p[3])]
+    pos_sep = []
+    pos_static = []
+    for rec in measured:
+        m = rec[3]
+        if _pair_is_pos_elevated(m):
+            if _pair_passes_deleak(m):
+                pos_sep.append(rec)
+            else:
+                pos_static.append(rec)
+        elif not _pair_is_orig_static(m) and _pair_is_unw_elevated(m):
+            if _pair_passes_unw_deleak(m):
+                pos_sep.append(rec)
+            else:
+                pos_static.append(rec)
     borderline_static = [
         (key, na, nb, m) for key, na, nb, m in measured
         if not _pair_is_pos_elevated(m)
-        and m["pa"] is not None and m["pa"] >= PAIR_STATIC_BLEED_MIN
-        and not _pair_passes_deleak(m)
+        and _pair_is_orig_static(m)
     ]
     inv_sep = [(key, na, nb, m) for key, na, nb, m in measured if _pair_is_inv_sep(m)]
 
@@ -2121,6 +2410,7 @@ def detect_stem_set(
                 and two_part is not None
                 and two_part["pa"] is not None
                 and abs(two_part["pa"]) < 0.15
+                and (two_part["pa_unw"] is None or abs(two_part["pa_unw"]) < 0.10)
             )
             if backing_sep and not vocal_sep and not vocal_sa_sep and vocal_independent:
                 reasons.insert(0, "backing_only_separated")
@@ -2261,21 +2551,22 @@ def detect_stem_set(
             reference=reference_info,
         )
 
+    if sections:
+        confounders["localized_shared_phase"] = True
+        reasons.insert(0, "localized_shared_phase")
+        return ProvenanceResult(
+            mode="stem_set",
+            verdict="inconclusive",
+            reason_codes=reasons,
+            role_mapping=role_mapping,
+            measurements=measurements,
+            confounders=confounders,
+            sections=sections,
+            alignment=None,
+            reference=reference_info,
+        )
+
     if all(_pair_is_clean(m) for _, _, _, m in measured):
-        if sections:
-            confounders["localized_shared_phase"] = True
-            reasons.insert(0, "localized_shared_phase")
-            return ProvenanceResult(
-                mode="stem_set",
-                verdict="inconclusive",
-                reason_codes=reasons,
-                role_mapping=role_mapping,
-                measurements=measurements,
-                confounders=confounders,
-                sections=sections,
-                alignment=None,
-                reference=reference_info,
-            )
         if len(measured) >= 2:
             reasons.insert(0, "pairs_independent")
             return ProvenanceResult(
