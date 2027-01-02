@@ -41,12 +41,14 @@ def test_other_documents_are_refused_and_version_1_still_reads():
 
 
 @needs_ffmpeg
-def test_a_stem_file_is_analyzed_whole(tmp_path, monkeypatch):
+@pytest.mark.parametrize("model, passes", [("beat-this", 2), ("phaseit", 1)])
+def test_a_stem_file_is_analyzed_whole(tmp_path, monkeypatch, model, passes):
     # The conftest stem file holds tones: mix 220, drums 440, bass 660, other 880 and
     # vocals 1100 Hz, so the stems without drums are E, A and C#, an A major chord
     path = make_stem_file(tmp_path)
-    fake_tracker(monkeypatch, [played(120, 40, start=0.05), played(120, 40, start=0.05)])
-    doc = analysis.analyze(path)
+    calls = fake_tracker(monkeypatch, [played(120, 40, start=0.05)] * passes, expected=model)
+    doc = analysis.analyze(path, model=model)
+    assert len(calls) == passes and doc["tracking"]["source"] == "mix"
     assert doc["version"] == 2 and doc["grid"]["bpm"] == pytest.approx(120)
     # The mix is a sine at 0.5 and 0.4: -7.6 LUFS before K-weighting takes a little off 220 Hz
     assert doc["loudness"]["integrated"] == pytest.approx(-7.8, abs=0.1)
@@ -62,11 +64,12 @@ def test_a_stem_file_is_analyzed_whole(tmp_path, monkeypatch):
     json.dumps(doc)
 
 
-def fake_tracker(monkeypatch, results):
-    """Stand in for Beat This: each call returns the next (beats, downbeats)."""
+def fake_tracker(monkeypatch, results, expected="beat-this"):
+    """Stand in for the selected tracker: each call returns the next (beats, downbeats)."""
     calls = []
 
-    def track(samples, rate=tracking.RATE, device="cpu"):
+    def track(samples, rate=tracking.RATE, device="cpu", *, model):
+        assert model == expected
         calls.append(np.asarray(samples).copy())
         beats = results[len(calls) - 1]
         return beats, beats[::4]

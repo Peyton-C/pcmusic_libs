@@ -2,9 +2,9 @@
 
 Takes the beats and downbeats a tracker heard and the recording's length, and returns a
 Grid: one main tempo, the tempo changes it finds, and markers that follow the music where
-it drifts from the fitted tempo. Beat This hears the beats, in tracking.py, but nothing
-here depends on it, so the same beats give the same grid wherever this is ported. The
-fixtures in tests/fixtures/grids hold real tracked beats and the grid they must give.
+it drifts from the fitted tempo. Nothing here depends on the model in tracking.py, so
+the same beats give the same grid wherever this is ported. The fixtures in
+tests/fixtures/grids hold real tracked beats and the grid they must give.
 
 Taken from Red Wine Supernova's analysis.py, the newest of the two copies, with
 bejeweled's rescale. The two disagreed on rounding a found tempo change, and this keeps

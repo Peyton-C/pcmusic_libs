@@ -1,5 +1,5 @@
 # Analysis JSON
-pcmusic writes a recording's analysis as one JSON document, so a program in any language reads the grid, key, loudness and singing without running Python. `pcmusic.analysis` builds, writes and reads it, and `analyze` makes one from a file, which needs the `grid` extra.
+pcmusic writes a recording's analysis as one JSON document, so a program in any language reads the grid, key, loudness and singing without running Python. `pcmusic.analysis` builds, writes and reads it, and `analyze(path)` makes one from a file. Add `pcmusic[grid]` for Beat This or, on Python 3.12, add `pcmusic[phaseit]` and pass `model="phaseit"` for PhaseIt. See [grid.md](grid.md#tracking).
 
 ## Document
 Version 2. A change to the layout bumps the version, and a reader refuses a version it does not know. Version 2 added `key`, `loudness` and `vocals`, so pcmusic still reads version 1.
